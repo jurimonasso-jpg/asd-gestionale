@@ -3012,7 +3012,7 @@ body { font-size: 15px; font-family: 'Outfit', sans-serif; }
 </style>
 <script type="module">
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
-import { getFirestore, doc, setDoc, getDoc, collection, getDocs, query, where, orderBy } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
+import { getFirestore, doc, writeBatch, runTransaction, getDoc, collection, getDocs, query, where, orderBy } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 
 const firebaseConfig = {
   apiKey: "AIzaSyD1fVEprn5HmDyIqWcfwQ7HIFUI5yrlr3Y",
@@ -3076,45 +3076,19 @@ window.fbSaveToCloud = async function() {
   status.textContent = '⏳ Salvataggio in corso...';
   try {
     const payload = getAllLocalData();
-    // Firestore ha limite 1MB per documento — splittiamo su 3 bucket
-    const staticData = {};
-    const archiveData = {};
-    const dynamicData = {};
-    Object.entries(payload).forEach(([k, v]) => {
-      if (k === '_savedAt') return;
-      if (SYNC_KEYS_ARCHIVE.includes(k)) {
-        archiveData[k] = v;
-      } else if (
-          k.startsWith('asd_ex_history_') ||
-          k.startsWith('asd_rep_pr_') ||
-          k.startsWith('percorso_check_') ||
-          k.startsWith('session_notes_') ||
-          k.startsWith('fixed_skip_')) {
-        dynamicData[k] = v;
-      } else {
-        staticData[k] = v;
-      }
-    });
-    staticData._savedAt = payload._savedAt;
-    archiveData._savedAt = payload._savedAt;
-    dynamicData._savedAt = payload._savedAt;
-
-    // Diagnostica: dimensioni per chiave/bucket in console, utile se in futuro
-    // ci si riavvicina di nuovo al limite di 1MB su uno dei 3 documenti.
-    try {
-      const sizes = Object.entries(payload)
-        .filter(([k]) => k !== '_savedAt')
-        .map(([k, v]) => [k, byteSize(v)])
-        .sort((a, b) => b[1] - a[1]);
-      console.log('[fbSaveToCloud] dimensioni chiavi (byte):', sizes);
-      console.log('[fbSaveToCloud] bucket totali (byte) — main:', byteSize(JSON.stringify(staticData)),
-        '| archive:', byteSize(JSON.stringify(archiveData)),
-        '| dynamic:', byteSize(JSON.stringify(dynamicData)));
-    } catch(_) {}
-
-    await setDoc(doc(db, 'gestionale', 'main'), staticData);
-    await setDoc(doc(db, 'gestionale', 'archive'), archiveData);
-    await setDoc(doc(db, 'gestionale', 'dynamic'), dynamicData);
+    const json = JSON.stringify(payload);
+    const batch = writeBatch(db);
+    let count = 0;
+    for (let start = 0; start < json.length;) {
+      let end = Math.min(start + 200000, json.length);
+      const last = json.charCodeAt(end - 1);
+      if (last >= 0xd800 && last <= 0xdbff) end--;
+      batch.set(doc(db, 'gestionale', 'backup_v2_' + count), {data: json.slice(start, end)});
+      count++;
+      start = end;
+    }
+    batch.set(doc(db, 'gestionale', 'backup_v2'), {count});
+    await batch.commit();
     const ora = new Date().toLocaleTimeString('it-IT');
     status.textContent = '☁️ Cloud · salvato alle ' + ora;
     if (window._showSaveToast) _showSaveToast(true);
@@ -3130,23 +3104,32 @@ window.fbLoadFromCloud = async function() {
   btn.disabled = true;
   status.textContent = '⏳ Caricamento in corso...';
   try {
-    const snapMain = await getDoc(doc(db, 'gestionale', 'main'));
-    const snapArc  = await getDoc(doc(db, 'gestionale', 'archive'));
-    const snapDyn  = await getDoc(doc(db, 'gestionale', 'dynamic'));
-    if (!snapMain.exists()) {
-      status.textContent = '⚠️ Nessun dato trovato nel cloud';
+    const mainData = await runTransaction(db, async transaction => {
+      const read = id => transaction.get(doc(db, 'gestionale', id));
+      const index = await read('backup_v2');
+      if (!index.exists()) {
+        const [main, archive, dynamic] = await Promise.all(['main','archive','dynamic'].map(read));
+        return main.exists() ? {...archive.data(), ...dynamic.data(), ...main.data()} : null;
+      }
+      const {count} = index.data();
+      if (!Number.isInteger(count) || count < 1 || count >= 500) throw new Error('Indice backup non valido');
+      const parts = await Promise.all(Array.from({length: count}, (_, i) => read('backup_v2_' + i)));
+      return JSON.parse(parts.map(part => {
+        if (typeof part.data()?.data !== 'string') throw new Error('Backup incompleto');
+        return part.data().data;
+      }).join(''));
+    });
+    if (!mainData) {
+      status.textContent = 'Nessun dato trovato nel cloud';
       btn.disabled = false;
       return;
     }
-    const mainData = snapMain.data();
-    const arcData  = snapArc.exists() ? snapArc.data() : {};
-    const dynData  = snapDyn.exists() ? snapDyn.data() : {};
     const savedAt  = mainData._savedAt
       ? new Date(mainData._savedAt).toLocaleString('it-IT')
       : 'data sconosciuta';
     const ok = confirm('Caricare i dati dal cloud?\nUltimo salvataggio: ' + savedAt + '\n\nI dati locali attuali verranno sovrascritti.');
     if (!ok) { status.textContent = '💾 Dati salvati localmente'; btn.disabled = false; return; }
-    [...Object.entries(mainData), ...Object.entries(arcData), ...Object.entries(dynData)].forEach(([k, v]) => {
+    Object.entries(mainData).forEach(([k, v]) => {
       if (k !== '_savedAt' && v) localStorage.setItem(k, v);
     });
     status.textContent = '✓ Caricato dal cloud · ' + savedAt;
