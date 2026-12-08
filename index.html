@@ -11178,9 +11178,15 @@ function renderStats() {
     const useArchive = (!c.abbTipo || c.abbTipo === 'none' || !c.abbStart) && !!lastArchived;
     const contractStart = useArchive ? lastArchived.start : c.abbStart;
     const start = new Date(contractStart + 'T00:00:00');
-    const expiry = useArchive ? new Date((lastArchived.scad || lastArchived.archivedAt || contractStart)+'T23:59:59') : abbScadenza(c);
-    let end = expiry ? new Date(Math.min(contractToday.getTime(), expiry.getTime() - 1)) : contractToday;
-    // Gli ex clienti non maturano lezioni dopo l'uscita registrata.
+    // Due finestre distinte: maturazione delle lezioni e tempo per recuperarle.
+    const duration = Number(useArchive ? lastArchived.tipo : c.abbTipo);
+    if (!Number.isInteger(duration) || duration <= 0 || !Number.isFinite(start.getTime())) return null;
+    const proroghe = useArchive ? (lastArchived.proroghe || []) : (c.abbProroghe || []);
+    const prorogaDays = proroghe.reduce((n,p) => n + Math.max(0,parseInt(p.giorni,10) || 0), 0);
+    const baseExpiry = new Date(start); baseExpiry.setDate(baseExpiry.getDate() + duration);
+    const expiry = new Date(baseExpiry); expiry.setDate(expiry.getDate() + prorogaDays);
+    // Scadenze esclusive, coerenti con durata in giorni: [inizio, scadenza).
+    let end = new Date(Math.min(contractToday.getTime(), expiry.getTime() - 1));
     if (c.exCliente) {
       const endOfRelationship = (useArchive && lastArchived.archivedAt) ||
         (c.abbRinnovi || []).map(r=>r.archivedAt).filter(Boolean).sort().pop() ||
@@ -11188,22 +11194,21 @@ function renderStats() {
       if (endOfRelationship) end = new Date(Math.min(end.getTime(),new Date(endOfRelationship+'T23:59:59').getTime()));
     }
     if (end < start) return null;
-    const range = {start, end};
-    const skips = _countSkipped(start, end, String(c.id));
-    // I giorni festivi sono esclusi, i recuperi sono sedute effettive.
+    const dueEnd = new Date(Math.min(end.getTime(), baseExpiry.getTime()-1));
+    const range = {start, end:dueEnd};
+    const skips = _countSkipped(start, dueEnd, String(c.id));
     const expected = _statsGetClientExpected({...c, sessionStart:contractStart}, range, skips.byClient);
+    const status = contractToday >= expiry || c.exCliente ? 'Terminato' : contractToday >= baseExpiry ? 'In proroga' : 'Attivo';
     const done = allSedute.filter(w => String(w.clientId) === String(c.id) &&
       new Date((w._statsDate || w.createdAt?.split('T')[0]) + 'T12:00:00') >= start &&
       new Date((w._statsDate || w.createdAt?.split('T')[0]) + 'T12:00:00') <= end).length;
     const recoveries = allSedute.filter(w => String(w.clientId) === String(c.id) && w._isManual &&
       new Date(w._statsDate + 'T12:00:00') >= start && new Date(w._statsDate + 'T12:00:00') <= end).length;
-    const proroghe = Array.isArray(c.abbProroghe) ? c.abbProroghe : [];
-    const prorogaDays = proroghe.reduce((n,p) => n + (parseInt(p.giorni,10) || 0), 0);
     const pending = pendingArchive.filter(a=>String(a.clientId)===String(c.id) &&
       new Date(a.date+'T12:00:00')>=start && new Date(a.date+'T12:00:00')<=end);
     const conflicts = archiveStats.filter(a=>String(a.clientId)===String(c.id) &&
-      a.outcome !== 'done' && allSedute.some(w=>String(w.clientId)===String(c.id) && w._statsDate===a.date));
-    return {c, start, end, expected, done, pending, conflicts, recoveries, fest:skips.fest,
+      a.outcome !== 'done' && a.date >= contractStart && a.date <= _statsLocalDay(end) && allSedute.some(w=>String(w.clientId)===String(c.id) && w._statsDate===a.date));
+    return {c, start, end, baseExpiry, expiry, status, expected, done, pending, conflicts, recoveries, fest:skips.fest,
       prorogaDays, prorogaCount:proroghe.length, balance: expected - done};
   }).filter(Boolean).sort((a,b) => b.balance-a.balance);
   const pendingTotal = contractRows.reduce((n,r)=>n+r.pending.length,0);
@@ -11212,9 +11217,9 @@ function renderStats() {
       <div style="font-size:17px;font-weight:800;">📋 Saldo abbonamento</div>
       <span style="${mono};font-size:10px;color:var(--text3);">Dall'inizio del contratto · fino a oggi</span>
     </div>
-    <div style="font-size:11px;color:var(--text3);margin-bottom:12px;">Indipendente dal periodo delle statistiche. Festività escluse; recuperi inclusi nelle svolte. Valori negativi = lezioni in anticipo.</div>
+    <div style="font-size:11px;color:var(--text3);margin-bottom:12px;">Indipendente dal periodo delle statistiche. Festività escluse; recuperi inclusi nelle svolte. In proroga le lezioni dovute restano ferme alla scadenza originaria. Valori negativi = lezioni in anticipo.</div>
     ${contractRows.some(r=>r.prorogaCount) ? `<div style="background:var(--blue-bg);border:1px solid var(--accent2);border-radius:8px;padding:9px 11px;margin-bottom:12px;font-size:11px;line-height:1.5;">⏸ <b>Promemoria sospensioni:</b> ${contractRows.filter(r=>r.prorogaCount).map(r=>`${r.c.nome} ${r.c.cognome || ''} (+${r.prorogaDays} gg)`).join(' · ')}</div>` : ''}
-    ${contractRows.some(r=>r.c.nome==='Carlo' && r.c.cognome==='Delpiccolo') ? `<div style="font-size:10px;color:var(--text3);margin-bottom:8px;">ℹ Le presenze archiviate senza scheda di allenamento sono incluse se segnate come svolte. Verifica nell'agenda eventuali esiti automatici.</div>` : ''}
+
     ${pendingTotal ? `<div style="padding:10px;margin-bottom:12px;border-radius:8px;background:var(--yellow-bg);color:var(--yellow);font-size:11px;"><b>⚠ ${pendingTotal} presenze da verificare:</b> l'archivio automatico non dimostra da solo che la lezione sia stata svolta. I saldi qui sotto sono calcolati sulle sole presenze documentate o confermate. Conferma o escludi ogni presenza dubbia.</div>` : ''}
     ${contractRows.length ? `<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;min-width:470px;">
       <thead><tr style="${mono};font-size:10px;color:var(--text3);text-align:left;border-bottom:1px solid var(--border);">
@@ -11223,6 +11228,7 @@ function renderStats() {
       </tr></thead><tbody>${contractRows.map(r => `<tr style="border-bottom:1px solid var(--border);">
         <td style="padding:10px 5px;"><div style="font-size:12px;font-weight:700;">${r.c.nome} ${r.c.cognome || ''}${r.c.exCliente?' · <span style="color:var(--text3);font-size:10px;">EX CLIENTE</span>':''}</div>
           <div style="${mono};font-size:9px;color:var(--text3);">${fmtContract(r.start)} – ${fmtContract(r.end)} · ${r.fest} festività escluse</div>
+          <div style="font-size:10px;font-weight:700;color:${r.status==='In proroga'?'var(--yellow)':r.status==='Attivo'?'var(--green)':'var(--text3)'};margin-top:4px;">${r.status} · Scadenza originaria: ${fmtContract(r.baseExpiry)}${r.prorogaDays ? ` · Fine proroga: ${fmtContract(r.expiry)}` : ''}</div>
           ${r.pending.length ? `<div style="margin-top:6px;color:var(--yellow);font-size:10px;font-weight:700;">⚠ ${r.pending.length} presenz${r.pending.length===1?'a':'e'} non verificat${r.pending.length===1?'a':'e'} (saldo potenziale: ${r.balance-r.pending.length})</div>${r.pending.slice(0,30).map(a=>`<div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;margin:4px 0;font-size:10px;">${a.date} <button type="button" onclick="statsSetArchiveConfirmation('${String(r.c.id)}','${a.date}',true)" style="border:1px solid var(--green);border-radius:5px;padding:3px 5px;background:var(--green-bg);color:var(--green);">✓ Svolta</button><button type="button" onclick="statsSetArchiveConfirmation('${String(r.c.id)}','${a.date}',false)" style="border:1px solid var(--border);border-radius:5px;padding:3px 5px;background:var(--surface2);">Non svolta</button></div>`).join('')}` : ''}
           ${r.conflicts.length ? `<div style="font-size:10px;color:var(--red);">⚠ ${r.conflicts.length} conflitti tra scheda e assenza: verificare</div>` : ''}
           ${r.prorogaCount ? `<div style="font-size:10px;font-weight:700;color:var(--accent2);margin-top:4px;">⏸ Sospensione/proroga utilizzata: ${r.prorogaDays} giorni (${r.prorogaCount} richieste) · ${Math.max(0,30-r.prorogaDays)} gg residui</div>` : ''}</td>
