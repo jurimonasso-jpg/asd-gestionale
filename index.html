@@ -4234,6 +4234,15 @@ window.fbLoadFromCloud = async function() {
   </div>
 </div>
 
+<div class="modal-overlay" id="modal-duplicate-seduta">
+  <div class="modal" style="max-width:460px;">
+    <div class="modal-header"><div class="modal-title">Duplica seduta</div><button class="modal-close" onclick="closeModal('modal-duplicate-seduta')">×</button></div>
+    <div id="dup-seduta-source" style="margin-bottom:14px;color:var(--text2);font-size:13px;"></div>
+    <div class="form-group"><label class="form-label" for="dup-seduta-client">Cliente destinatario</label><select class="form-input" id="dup-seduta-client"></select></div>
+    <p style="font-size:12px;color:var(--text3);margin-bottom:16px;">Copia esercizi, serie, carichi e recuperi. Note personali e dolori non vengono copiati. La presenza sarà registrata solo quando salvi la nuova seduta svolta.</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn btn-secondary" onclick="closeModal('modal-duplicate-seduta')">Annulla</button><button class="btn btn-primary" onclick="startDuplicateSeduta()">Crea nuova seduta</button></div>
+  </div>
+</div>
 <script>
 // ===================================================
 // DATA
@@ -8630,6 +8639,7 @@ function renderWorkoutCard(w, showClient = false) {
         </div>
       </div>
       <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+        ${isSeduta ? `<button class="btn btn-secondary btn-sm" title="Duplica seduta" onclick="event.stopPropagation();openDuplicateSeduta(${w.id})">⧉ Duplica</button>` : ''}
         <button class="btn btn-danger" style="padding:5px 10px;font-size:11px;" onclick="event.stopPropagation();deleteWorkout(${w.id})">🗑</button>
         <span class="cv-chev" style="color:var(--text3);font-size:16px;width:16px;text-align:center;">▸</span>
       </div>
@@ -8679,6 +8689,7 @@ function renderWorkoutCardComparable(w, clientId) {
           ${hasDolori ? `<span style="background:rgba(255,71,87,0.1);color:var(--red);border-radius:6px;padding:1px 7px;font-family:'DM Mono';font-size:9px;font-weight:700;">💢 dolori</span>` : ''}
         </div>
       </div>
+      <button class="btn btn-secondary btn-sm" title="Duplica seduta" onclick="event.stopPropagation();openDuplicateSeduta(${w.id})">⧉ Duplica</button>
       <button class="btn btn-danger" style="padding:4px 8px;font-size:11px;flex-shrink:0;" onclick="event.stopPropagation();deleteWorkout(${w.id})">🗑</button>
       <span class="cv-chev" style="color:var(--text3);font-size:16px;flex-shrink:0;">▸</span>
     </div>
@@ -9071,6 +9082,7 @@ function renderStoricoSedutePanel(clientId) {
         <div id="${bodyId}" style="display:none;padding:10px 14px;border-top:1px solid var(--border);">
           ${esHtml || '<div style="color:var(--text3);font-size:12px;">Nessun esercizio</div>'}
           ${noteHtml}
+          <button class="btn btn-secondary btn-sm" onclick="openDuplicateSeduta(${w.id})">⧉ Duplica seduta</button>
         </div>
       </div>`;
   }).join('');
@@ -12618,7 +12630,61 @@ function _openBuilderNote(clientId) {
 // _editingSedutaId: when set, saveSedutaBuilder overwrites instead of pushing new
 let _editingSedutaId = null;
 
+// Duplica soltanto la struttura di allenamento: nessun dato clinico o identificativo.
+let _duplicateSedutaSourceId = null;
+let _duplicateSedutaDraft = null;
+function cloneSedutaBlocks(source) {
+  const pick = (obj, keys) => Object.fromEntries(keys.filter(k => Object.prototype.hasOwnProperty.call(obj,k)).map(k => [k, JSON.parse(JSON.stringify(obj[k]))]));
+  return (source.blocchi || []).map(b => ({
+    ...pick(b, ['tipo','rounds','pausaMode','intervalOn','intervalOff']), note:'',
+    esercizi: (b.esercizi || []).map(ex => ({
+      ...pick(ex,['nome','serie','reps','kg','pausa','categoria','stimolo']),
+      noteEx:'', prog:(Array.isArray(ex.prog) ? ex.prog : []).map(p => pick(p || {}, ['reps','kg','serie','pausa']))
+    }))
+  }));
+}
+function openDuplicateSeduta(id) {
+  const source = workouts.find(w => w.id == id && w.categoria === 'seduta');
+  if (!source) return;
+  _duplicateSedutaSourceId = source.id;
+  const sel = document.getElementById('dup-seduta-client');
+  sel.replaceChildren();
+  const original = clients.find(c => c.id == source.clientId);
+  const choices = clients.filter(c => !c.sonoIo && !c.exCliente && c.id != source.clientId);
+  if (original) choices.unshift(original);
+  const blank = new Option('— Seleziona cliente —',''); sel.add(blank);
+  choices.forEach(c => sel.add(new Option(c.nome+' '+c.cognome+(c.id == source.clientId ? ' (stesso cliente)' : '')+(c.exCliente ? ' (ex cliente)' : ''),String(c.id))));
+  sel.value = original ? String(original.id) : '';
+  document.getElementById('dup-seduta-source').textContent = source.name || 'Seduta originale';
+  openModal('modal-duplicate-seduta');
+}
+function startDuplicateSeduta() {
+  const source = workouts.find(w => w.id == _duplicateSedutaSourceId && w.categoria === 'seduta');
+  const clientId = document.getElementById('dup-seduta-client').value;
+  if (!source || !clients.some(c => c.id == clientId)) { alert('Seleziona un cliente valido.'); return; }
+  if (document.getElementById('seduta-builder-date') && !confirm('Sostituire la seduta aperta nel builder? Le modifiche non salvate andranno perse.')) return;
+  const blocks = cloneSedutaBlocks(source);
+  closeModal('modal-duplicate-seduta');
+  showPage('seduta');
+  document.getElementById('seduta-client-select').value = clientId;
+  renderSedutaSetup();
+  _wuCurrentBannerAlert = null;
+  newSedutaBuilder(_statsLocalDay(new Date()));
+  _duplicateSedutaDraft = {clientId:String(clientId),sourceId:source.id};
+  schedaBlocchi = blocks;
+  _wPainStart = {}; _sbPainEnd = {}; _sbPainStart = {};
+  sbSetMode('free');
+  document.querySelectorAll('#seduta-content textarea').forEach(el => {el.value='';});
+  document.getElementById('seduta-builder-name').value = '';
+  const hint = document.createElement('div');
+  hint.style.cssText='padding:10px 14px;margin-bottom:12px;border:1px solid var(--border);border-radius:8px;background:var(--surface2);font-size:12px;';
+  hint.textContent='Copia non salvata — verifica carichi e data. Salva solo dopo aver svolto la seduta.';
+  document.getElementById('seduta-content').prepend(hint);
+  renderSedutaBuilderBlocchi();
+}
+
 function openExistingSeduta(workout, clientId) {
+  _duplicateSedutaDraft = null;
   // Apre il builder pre-compilato con i dati della seduta esistente
   _editingSedutaId = workout.id;
   const sedutaDate = workout.createdAt?.split('T')[0] || new Date().toISOString().split('T')[0];
@@ -12887,6 +12953,8 @@ function newSedutaBuilderForClient(clientId, dateStr) {
 }
 
 function newSedutaBuilder(prefillDate) {
+  _editingSedutaId = null;
+  _duplicateSedutaDraft = null;
   const clientId = document.getElementById('seduta-client-select').value;
   if (!clientId) { document.getElementById('seduta-content').innerHTML = '<div style="padding:20px;color:var(--red);font-family:\'DM Mono\';font-size:13px;">⚠️ Seleziona prima un cliente.</div>'; return; }
   const client = clients.find(c => c.id == clientId);
@@ -14337,6 +14405,12 @@ function saveSedutaBuilder() {
   // Leggi data dal campo visibile nel builder
   const dateFieldVal = document.getElementById('seduta-builder-date')?.value;
   const sedutaDate = dateFieldVal || new Date().toISOString().split('T')[0];
+  if (_duplicateSedutaDraft) {
+    if (String(clientId) !== _duplicateSedutaDraft.clientId) { alert('Il cliente è cambiato. Riapri la duplicazione per il destinatario corretto.'); return; }
+    if (sedutaDate > _statsLocalDay(new Date())) { alert('Non puoi registrare come svolta una seduta futura.'); return; }
+    if (workouts.some(w => w.clientId == clientId && w.categoria === 'seduta' && (w.date || w.createdAt?.split('T')[0]) === sedutaDate)) { alert('Esiste già una seduta per questo cliente in questa data. Apri quella esistente per modificarla.'); return; }
+    if (!confirm('Confermi che questa nuova seduta è stata effettivamente svolta?')) return;
+  }
   const sedutaCreatedAt = sedutaDate + 'T' + new Date().toTimeString().slice(0,8);
 
   const workout = {
@@ -14370,6 +14444,7 @@ function saveSedutaBuilder() {
     workouts.push(workout);
   }
   save();
+  _duplicateSedutaDraft = null;
   _invalidateBalanceCache(clientId);
   _syncAll(clientId, workout.id, _editingWasExisting);
 
@@ -17477,7 +17552,7 @@ async function sbLoadFollowupBanner(clientId) {
     try { localStorage.setItem('followup_notes_' + clientId, JSON.stringify(docs)); } catch(_) {}
   } catch(e) { return; }
 
-  if (!docs.length) return;
+  if (!docs.length || document.getElementById('sb-fu-banner-wrap') !== wrap || document.getElementById('seduta-client-select')?.value != clientId) return;
 
   const recent = docs.slice(-6);
 
