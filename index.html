@@ -3845,10 +3845,10 @@ window.fbLoadFromCloud = async function() {
         </label>
       </div>
       <div class="form-group">
-        <label class="form-label">Tipo percorso</label>
+        <div id="ecMode" class="eco" hidden></div><label class="form-label">Tipo percorso</label>
         <div style="display:flex;gap:10px;flex-wrap:wrap;">
           <label class="abb-btn"><input type="radio" name="abb-tipo" value="none" checked onchange="updateAbbonamentoPreview()"> Nessuno</label>
-          <label class="abb-btn"><input type="radio" name="abb-tipo" value="30" onchange="updateAbbonamentoPreview()"> 30 Giorni</label>
+          <label class="abb-btn"><input type="radio" name="abb-tipo" value="30" onchange="updateAbbonamentoPreview()"> 30 Giorni</label><label class="abb-btn"><input type="radio" name="abb-tipo" value="30" id="ecTrial"> Mese di prova (30 gg)</label>
           <label class="abb-btn"><input type="radio" name="abb-tipo" value="180" onchange="updateAbbonamentoPreview()"> Semestrale</label>
           <label class="abb-btn"><input type="radio" name="abb-tipo" value="365" onchange="updateAbbonamentoPreview()"> Annuale</label>
         </div>
@@ -4946,16 +4946,16 @@ function saveClient() {
   const existingClient = editingClientId ? clients.find(c => c.id === editingClientId) : null;
   let abbRinnovi = existingClient?.abbRinnovi ? [...existingClient.abbRinnovi] : [];
 
-  if (existingClient &&
+  if (existingClient && (Eco.isRenewal() || client.abbTipo==="none") &&
       existingClient.abbTipo && existingClient.abbTipo !== 'none' &&
       existingClient.abbStart &&
-      (existingClient.abbTipo !== client.abbTipo || existingClient.abbStart !== client.abbStart)) {
+      (Eco.isRenewal() || existingClient.abbTipo !== client.abbTipo)) {
     // Il vecchio abbonamento va in archivio
     const vecchiaScad = abbScadenza(existingClient);
     abbRinnovi.unshift({
-      tipo:    existingClient.abbTipo,
+      tipo:    existingClient.abbTipo, trial: !!existingClient.abbTrial,
       start:   existingClient.abbStart,
-      scad:    vecchiaScad ? vecchiaScad.toISOString().split('T')[0] : null,
+      scad:    vecchiaScad ? _statsLocalDay(vecchiaScad) : null,
       proroghe: existingClient.abbProroghe || [],
       archivedAt: new Date().toISOString().split('T')[0]
     });
@@ -5721,7 +5721,7 @@ function updateAbbonamentoPreview() {
   let statusTxt = daysLeft > 0 ? `<span class="${statusCls}">⏳ ${daysLeft} giorni rimanenti</span>` : `<span class="abb-status-expired">⛔ Scaduto da ${Math.abs(daysLeft)} giorni</span>`;
 
   body.innerHTML = `
-    <div>📋 Tipo: <b>${ABB_LABELS[tipo]}</b></div>
+    <div>📋 Tipo: <b>${tipo==="30"&&document.getElementById("ecTrial").checked?"Mese di prova":ABB_LABELS[tipo]}</b></div>
     <div>📅 Inizio: <b>${fmt(start)}</b></div>
     <div>🏁 Scadenza: <b>${fmt(scad)}</b>${extraDays > 0 ? ` <span style="color:var(--text3);font-size:11px;">(+${extraDays}gg proroga)</span>` : ''}</div>
     <div style="margin-top:4px;">${statusTxt}</div>
@@ -5855,7 +5855,7 @@ function renderAbbonamentoDetail(client) {
         ${rinnovi.map((r, i) => {
           const rStart = r.start ? fmtShort(r.start) : '—';
           const rScad  = r.scad  ? fmtShort(r.scad)  : '—';
-          const rLabel = ABB_LABELS[r.tipo] || r.tipo;
+          const rLabel = (r.trial?'Mese di prova':ABB_LABELS[r.tipo] || r.tipo)+(r.economia?.void?' · Escluso da Finance':'');
           const rProroghe = (r.proroghe || []).reduce((s, p) => s + parseInt(p.giorni || 0), 0);
           const oggi = new Date().toISOString().split('T')[0];
           const scaduto = r.scad && r.scad < oggi;
@@ -5880,7 +5880,7 @@ function renderAbbonamentoDetail(client) {
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
           <div>
             <div style="font-family:'DM Mono';font-size:9px;text-transform:uppercase;letter-spacing:0.12em;color:var(--text3);margin-bottom:4px;">Piano attivo</div>
-            <div style="font-size:17px;font-weight:800;letter-spacing:-0.01em;">${ABB_LABELS[client.abbTipo]}</div>
+            <div style="font-size:17px;font-weight:800;letter-spacing:-0.01em;">${client.abbTrial?"Mese di prova":ABB_LABELS[client.abbTipo]}</div>
           </div>
           <div style="text-align:right;">
             <div style="font-size:26px;font-weight:800;color:${daysLeft > 30 ? 'var(--green)' : daysLeft > 0 ? 'var(--yellow)' : 'var(--red)'};line-height:1;">${daysLeft > 0 ? daysLeft : '0'}</div>
@@ -18267,16 +18267,16 @@ uid=()=>crypto.randomUUID(), today=()=>_statsLocalDay(new Date()),
 btn=(id,text)=>'<button type="button" data-action="'+id+'">'+text+'</button>',
 day=d=>/^\d{4}-\d\d-\d\d$/.test(d)?d:null,
 plus=(d,n)=>d?new Date(Date.parse(d)+86400000*n).toISOString().slice(0,10):null;
-function current(c){return {tipo:types(c),start:c.abbStart||null,proroghe:c.abbProroghe||[],economia:{id:'base',...c.economia},frequency:freq(c)}}
+function current(c){return {trial:!!c.abbTrial,tipo:types(c),start:c.abbStart||null,proroghe:c.abbProroghe||[],economia:{id:'base',...c.economia},frequency:freq(c)}}
 function history(c){return [...(c.abbRinnovi||[]).map((h,i)=>({...h,...h.ecCorrection,economia:{id:'old'+(c.abbRinnovi.length-i),...h.economia}})),...(c.ecPacks||[])]}
 function contract(h){
  const e=h.economia,t=h.tipo,p=t==='pack',start=day(p?e.start:h.start),proroghe=p?[]:(h.proroghe||[]).map(x=>({date:day(x.data),days:parseInt(x.giorni)||0})),nominalEnd=p||t==='none'?null:plus(start,+t),end=p?day(h.end):plus(nominalEnd,proroghe.reduce((a,b)=>a+b.days,0));
- return {id:e.id,type:t,start,nominalEnd,end,proroghe,frequency:p?null:e.frequency||h.frequency||null,cents:e.cents??null,nature:e.nature||null,minutes:e.minutes||null,count:p?e.count||null:null,payment:e.payment||null,void:!!e.void}
+ return {id:e.id,type:t,trial:t==="30"&&!!h.trial,start,nominalEnd,end,proroghe,frequency:p?null:e.frequency||h.frequency||null,cents:e.cents??null,nature:e.nature||null,minutes:e.minutes||null,count:p?e.count||null:null,payment:e.payment||null,void:!!e.void}
 }
 function describe(h){
  const a=contract(h),p=a.type==='pack',v=a.cents,m=a.minutes,n=a.count,hours=n&&m?n*m/60:null,months={'365':12,'180':6}[a.type];
  if(a.type==='none')return 'Nessun contratto';
- return [labels[a.type],p?(n||'—')+' lezioni':(a.frequency||'—')+'×/sett.',money(v),a.nature==='netto'?'netto dichiarato':a.nature||'natura da definire',(m||'—')+' min',a.payment,p&&n&&v!=null?money(v/n)+'/lezione':null,p&&hours?Number(hours.toFixed(3))+' ore':null,p&&hours&&v!=null?money(v/hours)+'/ora':null,months&&v!=null?money(v/months)+'/mese nominali':null].filter(Boolean).join(' · ')
+ return [a.trial?"Mese di prova":labels[a.type],p?(n||'—')+' lezioni':(a.frequency||'—')+'×/sett.',money(v),a.nature==='netto'?'netto dichiarato':a.nature||'natura da definire',(m||'—')+' min',a.payment,p&&n&&v!=null?money(v/n)+'/lezione':null,p&&hours?Number(hours.toFixed(3))+' ore':null,p&&hours&&v!=null?money(v/hours)+'/ora':null,months&&v!=null?money(v/months)+'/mese nominali':null].filter(Boolean).join(' · ')
 }
 function state(h){
  const a=contract(h);
@@ -18311,10 +18311,89 @@ function editor(r,h,fresh=false,arch=false){
  r.querySelector('button').onclick=()=>{let a=read();if((val('amount')||val('nature')==='netto')&&!confirm('Sostituire con il listino lordo?'))return;pick(r,'amount').value=(price(a.tipo,a.economia.frequency)/100).toFixed(2);pick(r,'nature').value='lordo';dirty=true;update()};
  r.read=read;r.dirty=()=>dirty;r.update=update;r.valid=()=>[...r.querySelectorAll('input')].every(x=>x.parentElement.hidden||x.reportValidity());update()
 }
+let subscriptionRenewal=false;
+function setMode(on){
+ const old=base&&contract(current(base)),bar=$('ecMode');
+ if(!old?.end||['pack','none'].includes(old.type))return;
+ if(on===subscriptionRenewal)return;
+ if((root.firstChild.dirty()||formType()!==old.type||$('c-abb-start').value!==old.start||JSON.stringify(getProrogheFromForm())!==JSON.stringify(base.abbProroghe||[]))&&!confirm('Cambiare modalità ripristina i campi del contratto salvato. Continuare?'))return;
+ init(base);
+ if(on){
+ subscriptionRenewal=true;
+ $('c-abb-start').value=plus(old.end,1);
+ loadProrogheToForm([]);
+ $('ecTrial').checked=false;
+ root.parentElement.open=true;
+ bar.querySelector('small').textContent='Rinnovo · il periodo precedente termina il '+old.end+'. Le proroghe restano nello storico. Verifica data e importo.';
+ bar.querySelector('[data-action="renew"]').disabled=true;
+ bar.querySelector('[data-action="edit"]').disabled=false;
+ }else{
+ $('c-abb-start').value=old.start;
+ loadProrogheToForm(base.abbProroghe||[])
+ }
+ if(on||!base.abbTrial)document.querySelector('[name="abb-tipo"][value="'+old.type+'"]').checked=true;
+ updateAbbonamentoPreview()
+}
+function setupMode(c){
+ subscriptionRenewal=false;
+ const bar=$('ecMode');
+ bar.hidden=!c||!c.abbStart||['none','pack'].includes(types(c));
+ bar.innerHTML=btn('edit','Modifica contratto')+btn('renew','Rinnova contratto')+'<br><small>Modifica · correggi il periodo corrente senza creare uno storico.</small>';
+ bar.firstChild.disabled=true;bar.firstChild.onclick=()=>setMode(false);bar.children[1].onclick=()=>setMode(true);
+ $('ecTrial').checked=!!c?.abbTrial&&c.abbTipo==='30';
+ updateAbbonamentoPreview();
+ $('ecTrial').onchange=()=>{
+ if($('ecTrial').checked)root.parentElement.open=true
+ updateAbbonamentoPreview()
+ };
+}
+function overlaps(a,b){return !a.void&&!b.void&&a.start&&b.start&&a.start<=(b.end||'9999')&&b.start<=(a.end||'9999')}
+function checkPeriod(c,old){
+ const a=contract(current(c));
+ if(a.type==='none')return true;
+ if(a.type!=='pack'&&!a.start){alert('Inserisci la data di inizio.');return false}
+ const prev=old?contract(current(old)):null;
+ if(subscriptionRenewal&&a.start<=prev.end){alert('Rinnovo sovrapposto. Il contratto attuale termina il '+prev.end+'. Scegli una data successiva.');return false}
+ const changed=!prev||a.start!==prev.start||a.end!==prev.end||a.type!==prev.type||a.id!==prev.id;
+ if(!changed)return true;
+ const hit=history(c).map(contract).find(b=>overlaps(a,b)&&!(prev&&prev.id===a.id&&overlaps(prev,b)&&a.start>=prev.start&&(a.end||'9999')<=(prev.end||'9999')));
+ if(hit){alert('Periodo sovrapposto allo storico del '+hit.start+' fino al '+(hit.end||'termine da definire')+'. Verifica prima lo storico.');return false}
+ return true
+}
+async function corrections(input){
+ try{
+ const doc=JSON.parse(await input.files[0].text());
+ if(doc.format!=='ASD-history-1'||!Array.isArray(doc.rows))throw Error();
+ const changes=[];
+ for(const item of doc.rows){
+ const c=clients.find(x=>x.id===item.id&&!x.sonoIo);
+ if(!c||c.abbStart!==item.start||c.abbTipo!==item.type||JSON.stringify(c.abbRinnovi)!==JSON.stringify(item.expected)||changes.some(x=>x.id===c.id))continue;
+ const next=structuredClone(c),lines=[];
+ for(const op of item.actions){
+ const h=next.abbRinnovi[op.index];
+ if(!h||h.ecCorrection||h.economia)throw Error();
+ if(op.kind==='void'){
+ h.economia={void:true};lines.push('Escludi duplicato '+h.tipo+' gg del '+h.start)
+ }else if(op.kind==='trial'&&h.tipo==='30'&&Number.isSafeInteger(op.cents)&&op.cents>0){
+ h.trial=true;h.economia={cents:op.cents};lines.push('Mese di prova '+h.start+' · '+money(op.cents)+' (natura da definire)')
+ }else if(op.kind==='extension'&&Number.isInteger(op.days)&&op.days>0&&op.days<=30&&h.proroghe.length===1){
+ const end=plus(h.start,+h.tipo+op.days);
+ if(end>=c.abbStart)throw Error();
+ lines.push('Proroga precedente da '+h.proroghe[0].giorni+' a '+op.days+' giorni totali, fine '+end+'. Contratto attuale invariato.');
+ h.proroghe[0].giorni=op.days;h.scad=end
+ }else throw Error()
+ }
+ if(confirm(c.nome+' '+c.cognome+'\n'+lines.join('\n')+'\nIncludere nelle correzioni? Annulla per saltare questa scheda.')){changes.push(next)}
+ }
+ if(!changes.length)return alert('Nessuna correzione selezionata o storico già aggiornato.');
+ persist(changes)
+ }catch{alert('File non compatibile. Controlla lo storico.')}finally{input.value=''}
+}
+
 let base,root,renew=false;
 function formType(){return document.querySelector('[name="abb-tipo"]:checked')?.value||'none'}
 function init(c){
- base=c;renew=false;root=$('ecoEdit');root.parentElement.open=false;
+ base=c;renew=false;setupMode(c);root=$('ecoEdit');root.parentElement.open=false;
  root.innerHTML='<div></div>'+(c&&types(c)==='pack'?btn('renew','Rinnova pacchetto'):'');
  editor(root.firstChild,current(c||{}),!c);
  if(root.lastChild.tagName==='BUTTON')root.lastChild.onclick=()=>{
@@ -18329,6 +18408,7 @@ function refresh(){
 }
 document.addEventListener('change',ev=>{
  if(ev.target.name!=='abb-tipo'||!root)return;
+ updateAbbonamentoPreview();
  let t=formType(),a=root.firstChild.read(),prev=current(base||{});
  renew=false;root.innerHTML='<div></div>';
  if(t==='none'&&prev.tipo==='pack'){init(base);root.parentElement.open=true;return}
@@ -18337,15 +18417,18 @@ document.addEventListener('change',ev=>{
 function commit(c,old){
  let r=root.firstChild;if(!r.valid()){root.parentElement.open=true;alert('Controlla i valori economici.');return false}
  let a=r.read(),prev=current(old||{}),archive=old&&c.abbRinnovi.length>(old.abbRinnovi||[]).length;
+ c.abbTrial=c.abbTipo==='30'&&$('ecTrial').checked;
+ if(subscriptionRenewal&&c.abbTipo==='none'){alert('Scegli un abbonamento per il rinnovo.');return false}
+ if(old&&!archive&&prev.tipo!=='none'&&prev.tipo!=='pack'&&(old.abbStart!==c.abbStart||old.abbTipo!==c.abbTipo)&&!confirm('Correggere il contratto corrente senza archiviarlo? Per un nuovo periodo annulla e scegli Rinnova contratto.'))return false;
  if(renew&&(!a.economia.start||a.tipo!=='pack'||(prev.economia.start&&a.economia.start<=prev.economia.start))){alert('Inserisci la data del nuovo pacchetto successiva alla precedente.');return false}
  let endPack=prev.tipo==='pack'&&(renew||a.tipo!=='pack');
  if(archive&&a.tipo!=='none'&&c.abbProroghe?.length&&!confirm('Nel nuovo contratto sono presenti proroghe. Mantenerle? Annulla per rivederle prima di salvare.'))return false;
- if((archive||endPack)&&!confirm('Archiviare le condizioni precedenti e salvare il nuovo periodo?'))return false;
+ 
  if(archive)c.abbRinnovi[0].economia={...prev.economia,frequency:prev.economia.frequency||prev.frequency};
  if(endPack)c.ecPacks=[...(old.ecPacks||[]),{...prev,end:plus(renew?a.economia.start:c.abbStart,-1)}];
  if(a.tipo==='none'||c.sonoIo&&!old?.economia)delete c.economia;
- else if(r.dirty()||!old||archive||endPack||a.tipo!==prev.tipo||old.economia)c.economia={...a.economia,id:archive||endPack||(old&&a.tipo!==prev.tipo)?uid():prev.economia.id};
- return true
+ else if(r.dirty()||!old||archive||endPack||a.tipo!==prev.tipo||old.economia)c.economia={...a.economia,id:archive||endPack||(old&&prev.tipo==='none'&&a.tipo!=='none')?uid():prev.economia.id};
+ return checkPeriod(c,old)&&(!(archive||endPack)||confirm('Archiviare le condizioni precedenti e salvare il nuovo periodo?'))
 }
 function info(c){return c.sonoIo?'':'<details class="eco"><summary>Condizioni economiche</summary>'+esc(describe(current(c)))+'<br><button onclick="Eco.review('+Number(c.id)+')">Storico e durata sedute</button></details>'}
 function panel(title,body,saveFn){
@@ -18376,13 +18459,13 @@ async function merge(input){
 }
 function bulk(){
  let rows=[];
- panel('Configurazione economica','<details><summary>Importa solo pacchetti mancanti da backup privato</summary><input type="file" accept=".json" onchange="Eco.merge(this)"></details><div class="ecGrid">'+field('q','Cerca cliente','',null,'search')+field('status','Clienti','Attivi',['Attivi','Ex','Tutti'])+field('kind','Contratto','Tutti',['Tutti','Abbonamenti','Pacchetti','Senza contratto'])+field('complete','Configurazione','Tutte',['Tutte','Incomplete'])+'</div><div id="ecRows"></div>',()=>{
+ panel('Configurazione economica','<details><summary>Correggi storico da file privato</summary><p>Prima esporta un backup. Conferma ogni scheda da aggiornare. Le modifiche non salvate nel pannello saranno scartate.</p><input type="file" accept=".json" onchange="Eco.corrections(this)"></details><details><summary>Importa solo pacchetti mancanti da backup privato</summary><input type="file" accept=".json" onchange="Eco.merge(this)"></details><div class="ecGrid">'+field('q','Cerca cliente','',null,'search')+field('status','Clienti','Attivi',['Attivi','Ex','Tutti'])+field('kind','Contratto','Tutti',['Tutti','Abbonamenti','Pacchetti','Senza contratto'])+field('complete','Configurazione','Tutte',['Tutte','Incomplete'])+'</div><div id="ecRows"></div>',()=>{
  let out=[];
  for(let [r,c] of rows){
  if(!r.dirty())continue;
  if(!r.valid()){alert('Verifica i campi di '+c.nome);return}
  let a=r.read();if(a.tipo==='none'&&types(c)==='pack'){alert('Per chiudere un pacchetto usa Modifica cliente.');return}
- if(a.tipo!=='none')out.push({...c,economia:{...a.economia,id:types(c)==='none'?uid():a.economia.id}})
+ if(a.tipo!=='none'){const next={...c,economia:{...a.economia,id:types(c)==='none'?uid():a.economia.id}};if(!checkPeriod(next,c))return;out.push(next)}
  }persist(out)
  });
  for(let c of clients.filter(x=>!x.sonoIo).sort((a,b)=>a.nome.localeCompare(b.nome))){
@@ -18475,7 +18558,9 @@ function review(id){
  let next=structuredClone(c),times=next.ecTimes||{};
  for(let [r,i] of edits)if(r.dirty()){
  if(!r.valid())return alert('Verifica lo storico');
- let h=r.read(),n=next.abbRinnovi?.length||0;
+ let h=r.read(),candidate=contract(h),before=contract(hist[i]);
+ if((candidate.start!==before.start||candidate.end!==before.end||before.void&&!candidate.void)&&[current(next),...history(next)].map(contract).some(b=>b.id!==candidate.id&&overlaps(candidate,b))){alert('Correzione sovrapposta. Verifica le date o escludi prima i duplicati.');return}
+ let n=next.abbRinnovi?.length||0;
  if(i<n)next.abbRinnovi[i]={...next.abbRinnovi[i],economia:h.economia,ecCorrection:{start:h.start,tipo:h.tipo}};
  else next.ecPacks[i-n]=h
  }
@@ -18505,7 +18590,7 @@ async function snapshot(){
  let id=await hash(c.id),{list,result}=records(c,s),contracts=[],sessions=[],issues=[];
  for(let a of list){
  let missing=['start','cents','nature','minutes',a.type==='pack'?'count':'frequency'].filter(k=>a[k]==null);
- if(!a.start||list.some(b=>b!==a&&!b.void&&b.start&&a.start<= (b.end||'9999')&&b.start<=(a.end||'9999')))missing.push('verifyPeriod');
+ if(!a.void&&(!a.start||list.some(b=>b!==a&&!b.void&&b.start&&a.start<= (b.end||'9999')&&b.start<=(a.end||'9999'))))missing.push('verifyPeriod');
  contracts.push({...a,id:await hash(id+'|c|'+a.id),missing})
  }
  await Promise.all(result.map(async x=>{
@@ -18522,7 +18607,7 @@ async function snapshot(){
 async function download(){try{
  let d=await snapshot(),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(d)],{type:'application/json'}));a.download='ASD_Finance_'+today()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
  }catch(e){alert('Esportazione interrotta. '+e.message)}}
-return {merge,init,commit,refresh,info,bulk,review,download,snapshot,sources}
+return {corrections,isRenewal:()=>subscriptionRenewal,merge,init,commit,refresh,info,bulk,review,download,snapshot,sources}
 })();
 </script>
 
