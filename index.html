@@ -3033,7 +3033,7 @@ window._fsCollection = collection;
 window._fsDocs = getDocs;
 
 const SYNC_KEYS_FIXED = [
-  'asd_clients','asd_workouts','asd_custom_exercises',
+  'asd_stats_confirmed_archive_v1','asd_clients','asd_workouts','asd_custom_exercises',
   'asd_notes','asd_tests',
 ];
 // Chiavi che crescono senza limite (una seduta in più ad ogni allenamento):
@@ -3063,7 +3063,7 @@ function getAllLocalData() {
       k.startsWith('asd_rep_pr_') ||
       k.startsWith('percorso_check_') ||
       k.startsWith('session_notes_') ||
-      k.startsWith('fixed_skip_')
+      k.startsWith('followup_notes_') || k.startsWith('fixed_skip_')
     )) payload[k] = localStorage.getItem(k);
   }
   return payload;
@@ -3857,6 +3857,7 @@ window.fbLoadFromCloud = async function() {
         <label class="form-label">Data inizio <span style="color:var(--text3);font-size:10px;">(retroattivo permesso)</span></label>
         <input class="form-input" type="date" id="c-abb-start" onchange="updateAbbonamentoPreview()">
       </div>
+      <details class="eco"><summary>Condizioni economiche</summary><div id="ecoEdit"></div></details>
       <div id="abb-preview" style="display:none;padding:14px 16px;background:var(--surface2);border-radius:var(--radius);border:1px solid var(--border);margin-bottom:14px;">
         <div id="abb-preview-body" style="font-size:13px;line-height:1.9;"></div>
       </div>
@@ -4885,6 +4886,7 @@ function openNewClientModal() {
   loadProrogheToForm([]);
   updateAbbonamentoPreview();
   renderScheduleSlots([]);
+  Eco.init(clients.find(x=>x.id===editingClientId));
   openModal('modal-new-client');
 }
 
@@ -4959,6 +4961,8 @@ function saveClient() {
     });
   }
   client.abbRinnovi = abbRinnovi;
+  if(existingClient) for(const key of Object.keys(existingClient)) if(!(key in client)) client[key]=existingClient[key];
+  if(!Eco.commit(client,existingClient)) return;
   // ─────────────────────────────────────────────────────────────────────────
 
   // ── Unicità "Sono io": può esserci un solo profilo con sonoIo=true ──────
@@ -5523,7 +5527,7 @@ function openClientDetail(clientId) {
     </div>
 
     <div id="dt-abb" class="tab-content">
-      ${renderAbbonamentoDetail(client)}
+      ${Eco.info(client)}${renderAbbonamentoDetail(client)}
       ${renderPercorsoFitCard(client.id)}
       ${renderTestComparison(client.id)}
       ${renderPercorsoTestBridge(client.id)}
@@ -5644,6 +5648,7 @@ function editClient(id) {
   loadProrogheToForm(c.abbProroghe || []);
   updateAbbonamentoPreview();
   renderScheduleSlots(c.schedule || []);
+  Eco.init(clients.find(x=>x.id===editingClientId));
   openModal('modal-new-client');
 }
 
@@ -5740,6 +5745,7 @@ function renderScheduleSlots(slots) {
 }
 
 function _refreshScheduleList() {
+  window.Eco?.refresh();
   const el = document.getElementById('c-schedule-list');
   if (!el) return;
   if (_scheduleTemp.length === 0) {
@@ -5782,7 +5788,7 @@ function getTodayClients() {
 }
 
 function loadProrogheToForm(arr) {
-  _prorogheTemp = arr ? [...arr] : [];
+  _prorogheTemp = arr ? arr.map(p=>({...p})) : [];
   renderProrogheForm(_prorogheTemp);
 }
 
@@ -18046,7 +18052,7 @@ renderWorkouts();
   <div class="sp-status" id="sp-status">💾 Dati salvati localmente</div>
   <button class="sp-btn primary" onclick="fbSaveToCloud(); closeSyncPopup()">☁️ Salva cloud</button>
   <button class="sp-btn" onclick="fbLoadFromCloud(); closeSyncPopup()">📥 Carica cloud</button>
-  <button class="sp-btn" onclick="exportData(); closeSyncPopup()">⬇ Esporta JSON</button>
+  <button class="sp-btn" onclick="closeSyncPopup();Eco.bulk()">⚙ Configurazione economica</button><button class="sp-btn" onclick="Eco.download()">ESPORTA DATI PER JURI FINANCE</button><button class="sp-btn" onclick="exportData(); closeSyncPopup()">⬇ Esporta JSON</button>
   <button class="sp-btn" onclick="document.getElementById('import-input-mobile').click()">⬆ Importa JSON</button>
   <input type="file" id="import-input-mobile" accept=".json" style="display:none;" onchange="importData(this); closeSyncPopup()">
 </div>
@@ -18063,7 +18069,7 @@ renderWorkouts();
   <span class="ds-status" id="ds-status">💾 Dati salvati localmente</span>
   <button class="ds-btn primary" id="fb-save-btn" onclick="fbSaveToCloud()">☁️ Salva cloud</button>
   <button class="ds-btn" id="fb-load-btn" onclick="fbLoadFromCloud()">📥 Carica cloud</button>
-  <button class="ds-btn" onclick="exportData()">⬇ Esporta</button>
+  <button class="ds-btn" onclick="closeSyncPopup();Eco.bulk()">⚙ Configurazione economica</button><button class="ds-btn" onclick="Eco.download()">ESPORTA DATI PER JURI FINANCE</button><button class="ds-btn" onclick="exportData()">⬇ Esporta</button>
   <button class="ds-btn" onclick="document.getElementById('import-input').click()">⬆ Importa</button>
   <input type="file" id="import-input" accept=".json" style="display:none;" onchange="importData(this)">
 </div>
@@ -18073,7 +18079,7 @@ renderWorkouts();
 // EXPORT / IMPORT JSON
 // ===================================================
 const SYNC_KEYS_ALL = [
-  'asd_clients','asd_workouts','asd_custom_exercises',
+  'asd_stats_confirmed_archive_v1','asd_clients','asd_workouts','asd_custom_exercises',
   'asd_manual_sessions','asd_sessions_archive',
   'asd_notes','asd_tests',
 ];
@@ -18096,7 +18102,7 @@ async function exportData() {
       k.startsWith('asd_rep_pr_') ||
       k.startsWith('percorso_check_') ||
       k.startsWith('session_notes_') ||
-      k.startsWith('fixed_skip_')
+      k.startsWith('followup_notes_') || k.startsWith('fixed_skip_')
     )) payload[k] = localStorage.getItem(k);
   }
 
@@ -18230,5 +18236,295 @@ if ('serviceWorker' in navigator) {
   });
 }
 </script>
+<style>
+.eco,#ecDialog{background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:14px;padding:14px;font-size:13px;line-height:1.55;margin:12px 0}
+#ecDialog{margin:auto;width:min(960px,95vw);max-height:90dvh;overflow:auto;box-sizing:border-box}
+#ecDialog::backdrop{background:#000a}
+.eco summary,#ecDialog summary{cursor:pointer;font-weight:700}
+.ecGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:10px;margin:10px 0}
+.ecGrid>*{min-width:0}
+:is(.eco,#ecDialog) :is(input:not([type=checkbox]),select,button){box-sizing:border-box;font:inherit;max-width:100%;border:1px solid var(--border);border-radius:8px;padding:8px;color:var(--text);background:var(--surface2)}
+.ecGrid :is(input,select){width:100%;display:block}
+:is(.eco,#ecDialog) button{cursor:pointer;margin:3px}
+:is(.eco,#ecDialog) button:hover{border-color:var(--accent)}
+#ecDialog .ecTop{position:sticky;top:-14px;background:var(--surface);padding:10px 0;z-index:2;border-bottom:1px solid var(--border)}
+#ecDialog .ecSave{background:var(--accent);color:white}
+.eco [hidden],#ecDialog [hidden]{display:none!important}
+.ecResult{padding:9px 0;font-weight:600;overflow-wrap:anywhere}
+@media(max-width:1150px){#drive-sync-bar{flex-wrap:wrap}}
+</style>
+<dialog id="ecDialog"></dialog>
+<script>
+window.Eco=(()=>{
+const $=id=>document.getElementById(id), esc=_statsEscape, dlg=$('ecDialog'), pick=(r,k)=>r.querySelector('[data-f="'+k+'"]'),
+payments=['','Mensile','Bimestrale','Trimestrale','Semestrale','Annuale anticipato','Saldo unico anticipato','Personalizzato'],
+labels={'365':'Annuale','180':'Semestrale','30':'30 giorni',pack:'Pacchetto',none:'Senza abbonamento'},
+types=c=>c.abbTipo&&c.abbTipo!=='none'?c.abbTipo:c.economia?.pack?'pack':'none',
+freq=c=>_statsGetExpectedWeeklyFreq(c)||null,
+money=x=>x==null?'—':(x/100).toLocaleString('it-IT',{style:'currency',currency:'EUR'}),
+price=(t,f)=>({'365-1':204000,'365-2':336000,'180-1':120000}[t+'-'+f]??null),
+uid=()=>crypto.randomUUID(), today=()=>_statsLocalDay(new Date()),
+btn=(id,text)=>'<button type="button" data-action="'+id+'">'+text+'</button>',
+day=d=>/^\d{4}-\d\d-\d\d$/.test(d)?d:null,
+plus=(d,n)=>d?new Date(Date.parse(d)+86400000*n).toISOString().slice(0,10):null;
+function current(c){return {tipo:types(c),start:c.abbStart||null,proroghe:c.abbProroghe||[],economia:{id:'base',...c.economia},frequency:freq(c)}}
+function history(c){return [...(c.abbRinnovi||[]).map((h,i)=>({...h,...h.ecCorrection,economia:{id:'old'+(c.abbRinnovi.length-i),...h.economia}})),...(c.ecPacks||[])]}
+function contract(h){
+ const e=h.economia,t=h.tipo,p=t==='pack',start=day(p?e.start:h.start),proroghe=p?[]:(h.proroghe||[]).map(x=>({date:day(x.data),days:parseInt(x.giorni)||0})),nominalEnd=p||t==='none'?null:plus(start,+t),end=p?day(h.end):plus(nominalEnd,proroghe.reduce((a,b)=>a+b.days,0));
+ return {id:e.id,type:t,start,nominalEnd,end,proroghe,frequency:p?null:e.frequency||h.frequency||null,cents:e.cents??null,nature:e.nature||null,minutes:e.minutes||null,count:p?e.count||null:null,payment:e.payment||null,void:!!e.void}
+}
+function describe(h){
+ const a=contract(h),p=a.type==='pack',v=a.cents,m=a.minutes,n=a.count,hours=n&&m?n*m/60:null,months={'365':12,'180':6}[a.type];
+ if(a.type==='none')return 'Nessun contratto';
+ return [labels[a.type],p?(n||'—')+' lezioni':(a.frequency||'—')+'×/sett.',money(v),a.nature==='netto'?'netto dichiarato':a.nature||'natura da definire',(m||'—')+' min',a.payment,p&&n&&v!=null?money(v/n)+'/lezione':null,p&&hours?Number(hours.toFixed(3))+' ore':null,p&&hours&&v!=null?money(v/hours)+'/ora':null,months&&v!=null?money(v/months)+'/mese nominali':null].filter(Boolean).join(' · ')
+}
+function state(h){
+ const a=contract(h);
+ return a.cents==null&&!a.minutes&&!a.nature&&!a.count&&!a.payment&&!h.economia.note?'⚪ Da inserire':a.cents!=null&&a.nature&&a.minutes&&a.start&&(a.type==='pack'?a.count:a.frequency)?'🟢 Completa':'🟠 Incompleta'
+}
+function field(k,l,v,opts,kind='number'){
+ return '<label>'+l+(opts?'<select data-f="'+k+'">'+opts.map(o=>{let [x,y]=Array.isArray(o)?o:[o,o||'Non specificato'];return '<option value="'+esc(x)+'" '+(String(v??'')===String(x)?'selected':'')+'>'+y+'</option>'}).join('')+'</select>':'<input data-f="'+k+'" type="'+kind+'" '+(kind==='number'?(k==='amount'?'min="0" max="99999999" step=".01"':'min="1" step="1" max="'+(k==='minutes'?1440:9999)+'"'):'')+' value="'+esc(v??'')+'">')+'</label>'
+}
+function editor(r,h,fresh=false,arch=false){
+ let e=h.economia,t=h.tipo,pack=t==='pack',dur=[30,45,60,75,90],custom=e.minutes&&!dur.includes(e.minutes),dirty=false;
+ r.innerHTML=(['none','pack'].includes(t)&&!arch?'<label><input type="checkbox" data-f="pack" '+(pack?'checked':'')+'> Gestione pacchetto lezioni</label>':'')+'<section><div class="ecGrid">'+
+ (arch&&!pack?field('tipo','Contratto',t,['30','180','365'])+field('date','Inizio',h.start,null,'date'):'')+
+ field('amount','Valore totale €',e.cents==null?'':(e.cents/100).toFixed(2))+
+ field('nature','Importo',e.nature??(fresh?'lordo':''),['',['lordo','Lordo'],['netto','Netto dichiarato']])+
+ field('duration','Minuti a seduta',custom?'other':e.minutes??(fresh?60:''),['',...dur,['other','Personalizzata']])+field('minutes','Minuti effettivi standard',custom?e.minutes:'')+
+ (['none','pack'].includes(t)?field('count','Lezioni acquistate',e.count)+field('start','Inizio pacchetto',e.start,null,'date')+(arch?field('end','Fine pacchetto',h.end,null,'date'):''):field('frequency','Sedute / settimana',e.frequency||h.frequency))+
+ field('payment','Pagamento',e.payment,payments)+field('note','Note economiche private',e.note,null,'text')+'</div>'+
+ (arch?'<label><input type="checkbox" data-f="void" '+(e.void?'checked':'')+'> Escludi contratto errato dalle analisi</label>':'')+
+ btn('price','Listino')+'<div class="ecResult"></div></section>';
+ const val=k=>pick(r,k)?.value||'',num=k=>Number(val(k))||null;
+ function read(){
+ let tipo=pick(r,'pack')?(pick(r,'pack').checked?'pack':'none'):val('tipo')||t;
+ return {...h,tipo,start:val('date')||(!pick(r,'date')?h.start:null),end:pick(r,'end')?val('end')||null:h.end,economia:{id:e.id,pack:tipo==='pack',cents:val('amount')===''?null:Math.round(+val('amount')*100),nature:val('nature')||null,minutes:val('duration')==='other'?num('minutes'):num('duration'),frequency:num('frequency'),count:num('count'),start:val('start')||null,payment:val('payment')||null,note:val('note'),void:!!pick(r,'void')?.checked}}
+ }
+ function update(){
+ let a=read(),b=r.querySelector('button'),v=price(a.tipo,a.economia.frequency);
+ r.querySelector('section').hidden=a.tipo==='none';pick(r,'minutes').parentElement.hidden=val('duration')!=='other';
+ b.hidden=!v;b.textContent='Applica listino · '+money(v)+' lordo';
+ r.querySelector('.ecResult').textContent=state(a)+' · '+describe(a)
+ }
+ r.oninput=ev=>{dirty=true;if(ev.target===pick(r,'frequency'))r.freqChanged=true;update()};
+ r.querySelector('button').onclick=()=>{let a=read();if((val('amount')||val('nature')==='netto')&&!confirm('Sostituire con il listino lordo?'))return;pick(r,'amount').value=(price(a.tipo,a.economia.frequency)/100).toFixed(2);pick(r,'nature').value='lordo';dirty=true;update()};
+ r.read=read;r.dirty=()=>dirty;r.update=update;r.valid=()=>[...r.querySelectorAll('input')].every(x=>x.parentElement.hidden||x.reportValidity());update()
+}
+let base,root,renew=false;
+function formType(){return document.querySelector('[name="abb-tipo"]:checked')?.value||'none'}
+function init(c){
+ base=c;renew=false;root=$('ecoEdit');root.parentElement.open=false;
+ root.innerHTML='<div></div>'+(c&&types(c)==='pack'?btn('renew','Rinnova pacchetto'):'');
+ editor(root.firstChild,current(c||{}),!c);
+ if(root.lastChild.tagName==='BUTTON')root.lastChild.onclick=()=>{
+ renew=!renew;editor(root.firstChild,renew?{...current(c),economia:{...c.economia,start:null}}:current(c));
+ root.lastChild.textContent=renew?'Annulla rinnovo · inserisci la nuova data sopra':'Rinnova pacchetto'
+ }
+}
+function refresh(){
+ if(!root?.isConnected||!root?.firstChild?.read)return;
+ let r=root.firstChild,f=pick(r,'frequency');
+ if(f&&!r.freqChanged){f.value=getScheduleFromForm().length||base?.economia?.frequency||'';r.update()}
+}
+document.addEventListener('change',ev=>{
+ if(ev.target.name!=='abb-tipo'||!root)return;
+ let t=formType(),a=root.firstChild.read(),prev=current(base||{});
+ renew=false;root.innerHTML='<div></div>';
+ if(t==='none'&&prev.tipo==='pack'){init(base);root.parentElement.open=true;return}
+ editor(root.firstChild,{tipo:t,frequency:getScheduleFromForm().length||null,economia:t==='none'?{}:a.tipo==='pack'?{}:a.economia},!base||prev.tipo==='none')
+});
+function commit(c,old){
+ let r=root.firstChild;if(!r.valid()){root.parentElement.open=true;alert('Controlla i valori economici.');return false}
+ let a=r.read(),prev=current(old||{}),archive=old&&c.abbRinnovi.length>(old.abbRinnovi||[]).length;
+ if(renew&&(!a.economia.start||a.tipo!=='pack'||(prev.economia.start&&a.economia.start<=prev.economia.start))){alert('Inserisci la data del nuovo pacchetto successiva alla precedente.');return false}
+ let endPack=prev.tipo==='pack'&&(renew||a.tipo!=='pack');
+ if(archive&&a.tipo!=='none'&&c.abbProroghe?.length&&!confirm('Nel nuovo contratto sono presenti proroghe. Mantenerle? Annulla per rivederle prima di salvare.'))return false;
+ if((archive||endPack)&&!confirm('Archiviare le condizioni precedenti e salvare il nuovo periodo?'))return false;
+ if(archive)c.abbRinnovi[0].economia={...prev.economia,frequency:prev.economia.frequency||prev.frequency};
+ if(endPack)c.ecPacks=[...(old.ecPacks||[]),{...prev,end:plus(renew?a.economia.start:c.abbStart,-1)}];
+ if(a.tipo==='none'||c.sonoIo&&!old?.economia)delete c.economia;
+ else if(r.dirty()||!old||archive||endPack||a.tipo!==prev.tipo||old.economia)c.economia={...a.economia,id:archive||endPack||(old&&a.tipo!==prev.tipo)?uid():prev.economia.id};
+ return true
+}
+function info(c){return c.sonoIo?'':'<details class="eco"><summary>Condizioni economiche</summary>'+esc(describe(current(c)))+'<br><button onclick="Eco.review('+Number(c.id)+')">Storico e durata sedute</button></details>'}
+function panel(title,body,saveFn){
+ dlg.innerHTML='<div class="ecTop"><strong>'+esc(title)+'</strong> '+btn('close','Chiudi')+'<button class="ecSave">Salva modifiche</button></div>'+body;
+ dlg.querySelector('[data-action=close]').onclick=()=>dlg.close();dlg.querySelector('.ecSave').onclick=saveFn;
+ if(!dlg.open)dlg.showModal();dlg.scrollTop=0
+}
+function persist(changes){
+ if(!changes.length)return dlg.close();
+ if(!confirm('Confermi le modifiche a '+changes.length+' schede, comprese eventuali correzioni storiche?'))return;
+ const next=clients.map(c=>changes.find(x=>x.id===c.id)||c);
+ try{localStorage.setItem('asd_clients',JSON.stringify(next))}catch{alert('Spazio insufficiente. Salvataggio annullato.');return}
+ clients=next;dlg.close();_showSaveToast(false);
+ if(changes.length===1&&dlg.querySelector('#ecTimes'))openClientDetail(changes[0].id)
+}
+async function merge(input){
+ try{
+ const raw=JSON.parse(await input.files[0].text()),arr=JSON.parse(raw.asd_clients),changes=[];
+ for(let c of clients){
+ let x=arr.find(y=>y.id===c.id),e=x?.economia;
+ if(!e?.pack||c.economia||c.sonoIo||c.exCliente||types(c)!=='none'||c.ecPacks?.length||x.nome!==c.nome||x.cognome!==c.cognome)continue;
+ if(!Number.isSafeInteger(e.cents)||e.cents<0||!['lordo','netto'].includes(e.nature)||!Number.isInteger(e.count)||e.count<1||e.minutes!=null&&(!Number.isInteger(e.minutes)||e.minutes<1))continue;
+ changes.push({...c,economia:{id:'base',pack:true,cents:e.cents,nature:e.nature,count:e.count,minutes:e.minutes??null,start:day(e.start)}})
+ }
+ if(!changes.length)return alert('Nessun pacchetto mancante compatibile.');
+ if(confirm('Importare solo i pacchetti mancanti per '+changes.map(c=>c.nome+' '+c.cognome).join(', ')+'? Le altre modifiche non salvate nel pannello saranno scartate.'))persist(changes)
+ }catch{alert('Backup non compatibile.')}finally{input.value=''}
+}
+function bulk(){
+ let rows=[];
+ panel('Configurazione economica','<details><summary>Importa solo pacchetti mancanti da backup privato</summary><input type="file" accept=".json" onchange="Eco.merge(this)"></details><div class="ecGrid">'+field('q','Cerca cliente','',null,'search')+field('status','Clienti','Attivi',['Attivi','Ex','Tutti'])+field('kind','Contratto','Tutti',['Tutti','Abbonamenti','Pacchetti','Senza contratto'])+field('complete','Configurazione','Tutte',['Tutte','Incomplete'])+'</div><div id="ecRows"></div>',()=>{
+ let out=[];
+ for(let [r,c] of rows){
+ if(!r.dirty())continue;
+ if(!r.valid()){alert('Verifica i campi di '+c.nome);return}
+ let a=r.read();if(a.tipo==='none'&&types(c)==='pack'){alert('Per chiudere un pacchetto usa Modifica cliente.');return}
+ if(a.tipo!=='none')out.push({...c,economia:{...a.economia,id:types(c)==='none'?uid():a.economia.id}})
+ }persist(out)
+ });
+ for(let c of clients.filter(x=>!x.sonoIo).sort((a,b)=>a.nome.localeCompare(b.nome))){
+ let box=document.createElement('div');box.className='eco';box.innerHTML='<strong>'+esc(c.nome+' '+c.cognome)+' · '+labels[types(c)]+' · '+(freq(c)||'—')+'×/sett.</strong> <span></span><div></div>';
+ $('ecRows').append(box);let r=box.lastChild;editor(r,current(c));rows.push([r,c]);let status=()=>box.querySelector('span').textContent=state(r.read());r.addEventListener('input',status);r.addEventListener('click',status);status()
+ }
+ function filter(){let v=k=>pick(dlg,k).value;
+ for(let [r,c] of rows){let t=types(c);r.parentElement.hidden=!(c.nome+' '+c.cognome).toLowerCase().includes(v('q').toLowerCase())||v('status')!=='Tutti'&&!!c.exCliente!==(v('status')==='Ex')||v('complete')==='Incomplete'&&state(current(c)).includes('🟢')||!({'Tutti':true,Abbonamenti:!['pack','none'].includes(t),Pacchetti:t==='pack','Senza contratto':t==='none'}[v('kind')])}}
+ dlg.querySelector('.ecGrid').oninput=filter;filter()
+}
+function sources(){
+ const includeFormer=true,clientId=null;
+   // Filter workouts
+  const filterW = w => {
+    if (w.categoria !== 'seduta') return false;
+    const wClient = clients.find(c => c.id === w.clientId);
+    if (wClient?.sonoIo || (!includeFormer && wClient?.exCliente)) return false;
+    if (clientId && w.clientId != clientId) return false;
+    return true;
+  };
+
+  // Una seduta svolta vale UNA sola volta, anche quando è presente
+  // contemporaneamente in workouts, archivio e recuperi manuali.
+  // I workout hanno priorità perché contengono i dettagli clinici.
+  const archiveStats = JSON.parse(localStorage.getItem('asd_sessions_archive') || '[]');
+  const manualStats = JSON.parse(localStorage.getItem('asd_manual_sessions') || '[]');
+  const rawSedute = workouts.filter(filterW).map(w => ({
+    ...w, _statsDate: (w.date || w.createdAt?.split('T')[0])
+  }));
+  const allowedClient = id => {
+    const c = clients.find(c => c.id == id);
+    return c && !c.sonoIo && (includeFormer || !c.exCliente) && (!clientId || id == clientId);
+  };
+  // Prima i recuperi registrati: se manca il workout, contano comunque.
+  manualStats.forEach(m => {
+    if (!m.date || !allowedClient(m.clientId)) return;
+    const archived = archiveStats.find(a => String(a.id) === String(m.id));
+    if (archived && archived.outcome !== 'done') return;
+    rawSedute.push({
+      id:m.id,_isManual:true, _statsDate:m.date, date:m.date,
+      createdAt:m.date+'T12:00:00', clientId:m.clientId,
+      categoria:'seduta', name:'Recupero', painStart:[]
+    });
+  });
+  // Presenze solo da archivio: NON certificate. Richiedono conferma esplicita.
+  const confirmedArchive = _statsArchiveConfirmations();
+  const knownDays = new Set(rawSedute.filter(w=>w._statsDate).map(w=>String(w.clientId)+'|'+w._statsDate));
+  const pendingArchive = [];
+  archiveStats.filter(a=>a.outcome==='done' && a.date && allowedClient(a.clientId))
+    .forEach(a=>{
+      const key=String(a.clientId)+'|'+a.date;
+      if(knownDays.has(key)) return;
+      if(confirmedArchive[key] === 'no') return;
+      if(confirmedArchive[key] === 'yes') {
+        rawSedute.push({id:a.id,_isArchiveConfirmed:true,_statsDate:a.date,date:a.date,
+          createdAt:a.date+'T12:00:00',clientId:a.clientId,categoria:'seduta',name:'Presenza verificata',painStart:[]});
+        knownDays.add(key);
+      } else if(a.date <= _statsLocalDay(new Date())) {
+        pendingArchive.push(a);
+        knownDays.add(key);
+      }
+    });
+  const uniqueSedute = new Map();
+  rawSedute.forEach(w => {
+    if (!w._statsDate) return;
+    const key = String(w.clientId)+'|'+w._statsDate;
+    if (!uniqueSedute.has(key)) uniqueSedute.set(key,w);
+  });
+  const todayStats = new Date(); todayStats.setHours(23,59,59,999);
+  const allSedute = [...uniqueSedute.values()].filter(w =>
+    new Date(w._statsDate + 'T12:00:00') <= todayStats);
+
+ return {allSedute,rawSedute,pendingArchive,archiveStats}
+}
+function records(c,s){
+ let list=[current(c),...history(c)].filter(h=>h.tipo!=='none').map(contract),result=[];
+ for(let w of s.allSedute.filter(w=>w.clientId==c.id)){
+ let date=w._statsDate,key=(w._isManual?'m':w._isArchiveConfirmed?'a':'w')+(w.id??date),o=c.ecTimes?.[key]||{},matches=list.filter(a=>!a.void&&a.start&&date>=a.start&&(!a.end||date<=a.end)),a=o.contract?list.find(x=>x.id===o.contract&&!x.void):matches.length===1?matches[0]:null;
+ let conflict=s.archiveStats.some(x=>x.clientId==c.id&&x.date===date&&x.outcome!=='done')||isFixedSlotSkipped(c.id,date);
+ let count=s.rawSedute.filter(x=>x.clientId==c.id&&x._statsDate===date).length;
+ let skipped=o.status==='skip'||conflict&&o.status!=='yes';
+ result.push({key,date,a,minutes:o.minutes||a?.minutes||null,confirmed:!!o.minutes,skipped,conflict,count,o,extra:false});
+ if(!skipped)for(let x of o.extra||[])result.push({key:x.id,date,a,minutes:x.minutes||a?.minutes||null,confirmed:!!x.minutes,extra:true})
+ }
+ return {list,result:result.sort((a,b)=>b.date.localeCompare(a.date))}
+}
+function review(id){
+ let c=clients.find(x=>x.id==id),{list,result}=records(c,sources()),hist=history(c),rows=[],edits=[];
+ panel(c.nome+' · Storico e sedute','<p>Correggi gli importi storici o escludi un contratto duplicato. Le modifiche qui riguardano solo Finance.</p><div id="ecHist"></div><h3>Sedute · minuti effettivi</h3>Vuoto = stima contrattuale, se disponibile. Conferma solo le seconde sedute realmente svolte.<div id="ecTimes"></div>',()=>{
+ let next=structuredClone(c),times=next.ecTimes||{};
+ for(let [r,i] of edits)if(r.dirty()){
+ if(!r.valid())return alert('Verifica lo storico');
+ let h=r.read(),n=next.abbRinnovi?.length||0;
+ if(i<n)next.abbRinnovi[i]={...next.abbRinnovi[i],economia:h.economia,ecCorrection:{start:h.start,tipo:h.tipo}};
+ else next.ecPacks[i-n]=h
+ }
+ for(let [r,x] of rows)if(r.changed){
+ if(![...r.querySelectorAll('input')].every(i=>i.reportValidity()))return;
+ let v=k=>pick(r,k).value;
+ times[x.key]={minutes:+v('minutes')||null,status:v('status'),contract:v('link'),extra:[...r.querySelectorAll('.ecExtra')].map(y=>({id:y.dataset.id,minutes:+y.querySelector('input').value||null}))}
+ }
+ next.ecTimes=times;persist([next])
+ });
+ hist.forEach((h,i)=>{let b=document.createElement('details');b.className='eco';b.innerHTML='<summary>'+esc((contract(h).start||'Data da definire')+' · '+describe(h))+'</summary><div></div>';$('ecHist').append(b);editor(b.lastChild,h,false,true);edits.push([b.lastChild,i])});
+ 
+ for(let x of result.filter(x=>!x.extra)){
+ let r=document.createElement('div');r.className='eco';r.innerHTML='<b>'+esc(x.date)+'</b> · '+(x.skipped?'Esclusa':x.minutes?x.minutes+(x.confirmed?' min confermati':' min stimati'):'Durata da verificare')+(x.conflict?' · Esiti discordanti':'')+(x.count>1?' · Più registrazioni':'')+'<div class="ecGrid">'+field('minutes','Minuti reali',x.o.minutes)+field('status','Esito Finance',x.o.status,[['','Automatico'],['yes','Svolta'],['skip','Esclusa / preparata']])+field('link','Contratto',x.o.contract,[['','Automatico'],...list.filter(a=>!a.void).map((a,i)=>[a.id,esc((i+1)+' · '+labels[a.type]+' '+(a.start||'senza data'))])])+'</div>'+btn('extra','+ Altra seduta svolta');
+ $('ecTimes').append(r);rows.push([r,x]);r.oninput=()=>r.changed=true;
+ function extra(y){let d=document.createElement('div');d.className='ecExtra';d.dataset.id=y.id;d.innerHTML=field('more','Altra seduta · minuti reali',y.minutes)+btn('remove','Rimuovi');d.lastChild.onclick=()=>{r.changed=true;d.remove()};r.append(d)}
+ (x.o.extra||[]).forEach(extra);r.querySelector('button').onclick=()=>{extra({id:uid()});r.changed=true}
+ }
+}
+async function hash(key){
+ const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('ASD-finance-v1|'+key));
+ return [...new Uint8Array(bytes).slice(0,16)].map(b=>b.toString(16).padStart(2,'0')).join('')
+}
+async function snapshot(){
+ const s=sources(),data={version:1,exportedOn:today(),mode:'snapshot',currency:'EUR',clients:[]};
+ for(let c of clients.filter(c=>!c.sonoIo)){
+ let id=await hash(c.id),{list,result}=records(c,s),contracts=[],sessions=[],issues=[];
+ for(let a of list){
+ let missing=['start','cents','nature','minutes',a.type==='pack'?'count':'frequency'].filter(k=>a[k]==null);
+ if(!a.start||list.some(b=>b!==a&&!b.void&&b.start&&a.start<= (b.end||'9999')&&b.start<=(a.end||'9999')))missing.push('verifyPeriod');
+ contracts.push({...a,id:await hash(id+'|c|'+a.id),missing})
+ }
+ await Promise.all(result.map(async x=>{
+ const sid=await hash(id+'|s|'+x.key);
+ if(x.skipped){if(x.conflict&&!x.o.status)issues.push({date:x.date,reason:'conflict'});return}
+ sessions.push({id:sid,date:x.date,contractId:x.a?contracts[list.indexOf(x.a)].id:null,minutes:x.minutes,basis:x.confirmed?'confirmed':x.minutes?'estimated':'unknown',...(x.count>1?{multipleSources:true}:{})})
+ }));sessions.sort((a,b)=>a.id.localeCompare(b.id));issues.sort((a,b)=>a.date.localeCompare(b.date))
+ for(let a of s.pendingArchive.filter(a=>a.clientId==c.id))issues.push({date:day(a.date),reason:'archiveOnly'});
+ if(new Set(sessions.map(x=>x.id)).size!==sessions.length||new Set(contracts.map(x=>x.id)).size!==contracts.length)throw Error('Identificativi duplicati. Verifica lo storico.');
+ data.clients.push({id,active:!c.exCliente,contracts,sessions,issues})
+ }
+ return data
+}
+async function download(){try{
+ let d=await snapshot(),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(d)],{type:'application/json'}));a.download='ASD_Finance_'+today()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+ }catch(e){alert('Esportazione interrotta. '+e.message)}}
+return {merge,init,commit,refresh,info,bulk,review,download,snapshot,sources}
+})();
+</script>
+
 </body>
 </html>
