@@ -130,22 +130,87 @@ export function startEconomicSync({db,doc,onSnapshot,runTransaction}) {
      status('Collegamento in corso…');listen();draw()
    }catch(e){failure(e)}finally{busy=false}
  }
+ let scanId=0,stream,showQR=false
+ function stopCamera(){
+   scanId++
+   stream?.getTracks().forEach(t=>t.stop())
+   stream=null
+   $('ecoVideo')?.remove()
+ }
+ async function scan(){
+   stopCamera()
+   const id=scanId
+   try{
+     if(!window.BarcodeDetector||!navigator.mediaDevices?.getUserMedia)throw Error()
+     const reader=new BarcodeDetector({formats:['qr_code']})
+     const camera=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false})
+     if(id!==scanId){camera.getTracks().forEach(t=>t.stop());return}
+     stream=camera
+     const video=document.createElement('video')
+     video.id='ecoVideo';video.muted=true;video.playsInline=true;video.srcObject=camera
+     video.style.cssText='display:block;width:100%;max-height:34vh;border-radius:12px'
+     $('ecoActions').prepend(video)
+     await video.play()
+     const end=Date.now()+60000
+     while(id===scanId&&Date.now()<end){
+       const hits=await reader.detect(video)
+       if(id!==scanId)return
+       const hit=hits.find(x=>/^asd-eco-v1:[a-zA-Z0-9_-]{24}$/.test(x.rawValue))
+       if(hit){
+         stopCamera()
+         if(confirm('Collegare la configurazione economica al dispositivo inquadrato?')){
+           $('ecoCode').value=hit.rawValue.slice(11)
+           await connect(false)
+         }
+         return
+       }
+       await new Promise(resolve=>setTimeout(resolve,200))
+     }
+     if(id===scanId){stopCamera();status('Tempo scaduto. Inquadra di nuovo il QR.')}
+   }catch(e){
+     if(id!==scanId)return
+     stopCamera()
+     status('Fotocamera non disponibile. Prova Chrome su Android con il permesso per la fotocamera oppure incolla il codice.')
+     $('ecoCode').hidden=false
+   }
+ }
+ async function displayQR(code,area){
+   try{
+     const {QRCode}=await import('./eco-qr.js')
+     if(!showQR||state()?.code!==code)return
+     const qr=new QRCode(4,0)
+     qr.addData('asd-eco-v1:'+code);qr.make()
+     const canvas=document.createElement('canvas'),n=qr.getModuleCount()
+     canvas.width=canvas.height=(n+8)*8
+     canvas.style.cssText='display:block;width:min(100%,328px);margin:auto;height:auto;image-rendering:pixelated'
+     const ctx=canvas.getContext('2d')
+     ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.fillStyle='black'
+     for(let i=0;i<n;i++)for(let j=0;j<n;j++)if(qr.isDark(i,j))ctx.fillRect((j+4)*8,(i+4)*8,8,8)
+     area.querySelector('canvas')?.remove();area.prepend(canvas)
+   }catch{status('QR non disponibile. Usa Copia codice.')}
+ }
+ $('ecoLink').addEventListener('close',()=>{stopCamera();showQR=false;$('ecoCode').value='';$('ecoActions').replaceChildren()})
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)stopCamera()})
  function draw(){
    const s=state(),area=$('ecoActions')
    area.replaceChildren()
    function button(label,fn){
      const b=document.createElement('button');b.type='button';b.className='sp-btn';b.textContent=label;b.onclick=fn;area.append(b)
    }
-   $('ecoCode').value=s?.code||'';$('ecoCode').readOnly=!!s
-   $('ecoHint').textContent=s?'Codice privato per collegare un altro dispositivo. Chi lo possiede può leggere e modificare le condizioni economiche.':'Sul dispositivo aggiornato crea un codice. Sull’altro inseriscilo e premi Collega. Servono gli stessi clienti e contratti su entrambi.'
+   $('ecoCode').hidden=true;$('ecoCode').value=s?.code||'';$('ecoCode').readOnly=!!s
+   $('ecoHint').textContent=s?'Codice privato per collegare un altro dispositivo. Chi lo possiede può leggere e modificare le condizioni economiche.':'Sul PC aggiornato crea il QR. Sul telefono scegli Inquadra QR e consenti la fotocamera. Servono gli stessi clienti e contratti.'
    if(!s){
-     button('Crea codice su questo dispositivo',()=>connect(true))
-     button('Collega con codice',()=>connect(false));return
+     button('Inquadra QR',scan)
+     button('Crea QR su questo dispositivo',()=>{stopCamera();showQR=true;connect(true)})
+     button('Collega con codice',()=>{stopCamera();if($('ecoCode').hidden){$('ecoCode').hidden=false;$('ecoCode').focus()}else connect(false)});return
    }
+   if(showQR)displayQR(s.code,area)
+   button(showQR?'Nascondi QR':'Mostra QR',()=>{showQR=!showQR;draw()})
+   button('Copia codice',async()=>{try{await navigator.clipboard.writeText(s.code);status('Codice copiato')}catch{$('ecoCode').hidden=false;$('ecoCode').select()}})
    button('Sincronizza ora',refresh)
    button('Scollega questo dispositivo',()=>{
      if(busy||!confirm('Disattivare la sincronizzazione qui? I dati locali restano disponibili.'))return
-     stop?.();localStorage.removeItem(storage);problems=[];listen();draw()
+     stop?.();showQR=false;localStorage.removeItem(storage);problems=[];listen();draw()
    })
    const info=document.createElement('p');info.textContent='Clienti assenti o contratti diversi richiedono un allineamento separato. Nessun archivio completo viene sostituito.';area.append(info)
    for(const {id,l,r,mismatch} of problems){
