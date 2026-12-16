@@ -3070,42 +3070,7 @@ function getAllLocalData() {
   return payload;
 }
 
-window.fbSaveToCloud = async function() {
-  const btn = document.getElementById('fb-save-btn');
-  const status = document.getElementById('ds-status');
-  btn.disabled = true;
-  status.textContent = '⏳ Salvataggio in corso...';
-  try {
-    const payload = getAllLocalData();
-    const json = JSON.stringify(payload);
-    const batch = writeBatch(db);
-    let count = 0;
-    for (let start = 0; start < json.length;) {
-      let end = Math.min(start + 200000, json.length);
-      const last = json.charCodeAt(end - 1);
-      if (last >= 0xd800 && last <= 0xdbff) end--;
-      batch.set(doc(db, 'gestionale', 'backup_v2_' + count), {data: json.slice(start, end)});
-      count++;
-      start = end;
-    }
-    batch.set(doc(db, 'gestionale', 'backup_v2'), {count});
-    await batch.commit();
-    const ora = new Date().toLocaleTimeString('it-IT');
-    status.textContent = '☁️ Cloud · salvato alle ' + ora;
-    if (window._showSaveToast) _showSaveToast(true);
-  } catch(err) {
-    status.textContent = '❌ Errore salvataggio: ' + err.message;
-  }
-  btn.disabled = false;
-};
-
-window.fbLoadFromCloud = async function() {
-  const btn = document.getElementById('fb-load-btn');
-  const status = document.getElementById('ds-status');
-  btn.disabled = true;
-  status.textContent = '⏳ Caricamento in corso...';
-  try {
-    const mainData = await runTransaction(db, async transaction => {
+async function readArchive(transaction) {
       const read = id => transaction.get(doc(db, 'gestionale', id));
       const index = await read('backup_v2');
       if (!index.exists()) {
@@ -3119,12 +3084,52 @@ window.fbLoadFromCloud = async function() {
         if (typeof part.data()?.data !== 'string') throw new Error('Backup incompleto');
         return part.data().data;
       }).join(''));
+    }
+window.fbSaveToCloud = async function() {
+  const btn = document.getElementById('fb-save-btn');
+  const status = document.getElementById('ds-status');
+  btn.disabled = true;
+  status.textContent = '⏳ Salvataggio in corso...';
+  try {
+    const payload = getAllLocalData();
+    const json = JSON.stringify(payload);
+    await runTransaction(db, async batch=>{
+    const previous=await readArchive(batch)
+    EcoRescue.protect(previous?.asd_clients,payload.asd_clients)
+    if(localStorage.getItem('asd_clients')!== (payload.asd_clients||null))throw Error('Schede modificate. Riprova.')
+    let count = 0;
+    for (let start = 0; start < json.length;) {
+      let end = Math.min(start + 200000, json.length);
+      const last = json.charCodeAt(end - 1);
+      if (last >= 0xd800 && last <= 0xdbff) end--;
+      batch.set(doc(db, 'gestionale', 'backup_v2_' + count), {data: json.slice(start, end)});
+      count++;
+      start = end;
+    }
+    batch.set(doc(db, 'gestionale', 'backup_v2'), {count});
     });
+    const ora = new Date().toLocaleTimeString('it-IT');
+    status.textContent = '☁️ Cloud · salvato alle ' + ora;
+    if (window._showSaveToast) _showSaveToast(true);
+  } catch(err) {
+    status.textContent = '❌ Errore salvataggio: ' + err.message;alert(status.textContent);
+  }
+  btn.disabled = false;
+};
+
+window.fbLoadFromCloud = async function() {
+  const btn = document.getElementById('fb-load-btn');
+  const status = document.getElementById('ds-status');
+  btn.disabled = true;
+  status.textContent = '⏳ Caricamento in corso...';
+  try {
+    const mainData = await runTransaction(db, readArchive);
     if (!mainData) {
       status.textContent = 'Nessun dato trovato nel cloud';
       btn.disabled = false;
       return;
     }
+    EcoRescue.protect(localStorage.getItem('asd_clients'),mainData.asd_clients)
     const savedAt  = mainData._savedAt
       ? new Date(mainData._savedAt).toLocaleString('it-IT')
       : 'data sconosciuta';
@@ -3136,7 +3141,7 @@ window.fbLoadFromCloud = async function() {
     status.textContent = '✓ Caricato dal cloud · ' + savedAt;
     setTimeout(() => location.reload(), 800);
   } catch(err) {
-    status.textContent = '❌ Errore caricamento: ' + err.message;
+    status.textContent = '❌ Errore caricamento: ' + err.message;alert(status.textContent);
   }
   btn.disabled = false;
 };
@@ -18054,7 +18059,7 @@ renderWorkouts();
   <div class="sp-status" id="sp-status">💾 Dati salvati localmente</div>
   <button class="sp-btn primary" onclick="fbSaveToCloud(); closeSyncPopup()">☁️ Salva cloud</button>
   <button class="sp-btn" onclick="fbLoadFromCloud(); closeSyncPopup()">📥 Carica cloud</button>
-  <button class="sp-btn" onclick="closeSyncPopup();Eco.bulk()">⚙ Configurazione economica</button><button class="sp-btn" onclick="window.openEcoLink ? openEcoLink() : alert('Sincronizzazione non disponibile. Controlla la rete e ricarica la pagina.')">⇄ Sincronizzazione economica<small id="ecoState">Connessione in corso…</small></button><button class="sp-btn" onclick="Eco.download()">ESPORTA DATI PER JURI FINANCE</button><button class="sp-btn" onclick="exportData(); closeSyncPopup()">⬇ Esporta JSON</button>
+  <button class="sp-btn" onclick="closeSyncPopup(); document.getElementById('ecoRecover').click()">Recupera economia</button><button class="sp-btn" onclick="closeSyncPopup();Eco.bulk()">⚙ Configurazione economica</button><button class="sp-btn" onclick="window.openEcoLink ? openEcoLink() : alert('Sincronizzazione non disponibile. Controlla la rete e ricarica la pagina.')">⇄ Sincronizzazione economica<small id="ecoState">Connessione in corso…</small></button><button class="sp-btn" onclick="Eco.download()">ESPORTA DATI PER JURI FINANCE</button><button class="sp-btn" onclick="exportData(); closeSyncPopup()">⬇ Esporta JSON</button>
   <button class="sp-btn" onclick="document.getElementById('import-input-mobile').click()">⬆ Importa JSON</button>
   <input type="file" id="import-input-mobile" accept=".json" style="display:none;" onchange="importData(this); closeSyncPopup()">
 </div>
@@ -18071,7 +18076,7 @@ renderWorkouts();
   <span class="ds-status" id="ds-status">💾 Dati salvati localmente</span>
   <button class="ds-btn primary" id="fb-save-btn" onclick="fbSaveToCloud()">☁️ Salva cloud</button>
   <button class="ds-btn" id="fb-load-btn" onclick="fbLoadFromCloud()">📥 Carica cloud</button>
-  <button class="ds-btn" onclick="closeSyncPopup();Eco.bulk()">⚙ Configurazione economica</button><button class="ds-btn" onclick="window.openEcoLink ? openEcoLink() : alert('Sincronizzazione non disponibile. Controlla la rete e ricarica la pagina.')">⇄ Sincronizzazione economica</button><button class="ds-btn" onclick="Eco.download()">ESPORTA DATI PER JURI FINANCE</button><button class="ds-btn" onclick="exportData()">⬇ Esporta</button>
+  <button class="ds-btn" onclick="closeSyncPopup(); document.getElementById('ecoRecover').click()">Recupera economia</button><button class="ds-btn" onclick="closeSyncPopup();Eco.bulk()">⚙ Configurazione economica</button><button class="ds-btn" onclick="window.openEcoLink ? openEcoLink() : alert('Sincronizzazione non disponibile. Controlla la rete e ricarica la pagina.')">⇄ Sincronizzazione economica</button><button class="ds-btn" onclick="Eco.download()">ESPORTA DATI PER JURI FINANCE</button><button class="ds-btn" onclick="exportData()">⬇ Esporta</button>
   <button class="ds-btn" onclick="document.getElementById('import-input').click()">⬆ Importa</button>
   <input type="file" id="import-input" accept=".json" style="display:none;" onchange="importData(this)">
 </div>
@@ -18257,6 +18262,77 @@ if ('serviceWorker' in navigator) {
 </style>
 <style>#ecoLink{width:min(92vw,460px);max-height:85dvh;margin:auto;border:0;border-radius:20px;padding:20px;overflow:auto;color:#20232b}#ecoLink::backdrop{background:#0007}#ecoLink p{margin:14px 0;line-height:1.45}#ecoLink input,#ecoLink button{width:100%;margin:5px 0;padding:12px;border:1px solid #ddd;border-radius:12px;font-size:16px}#ecoLink input{font-family:monospace}#ecoLink button{background:#f4f6fa;color:#192838;cursor:pointer}#ecoLink button:first-child{background:#cb2929;color:white}#sync-popup.open{max-height:75dvh;overflow:auto}#ecoState{display:block;font-size:12px;white-space:normal}</style>
 <dialog id="ecoLink"><h3>Sincronizzazione economica</h3><p id="ecoState2"></p><p id="ecoHint"></p><input id="ecoCode" aria-label="Codice privato" placeholder="Codice privato" autocomplete="off" autocapitalize="off" spellcheck="false"><div id="ecoActions"></div><form method="dialog"><button>Chiudi</button></form></dialog>
+<script>
+// Recovery uses only contract identities and missing economic fields.
+window.EcoRescue = (()=>{
+ const parse=v=>{const list=JSON.parse(v||'[]');if(!Array.isArray(list))throw Error('Schede non valide');return list}
+ const priced=e=>Number.isSafeInteger(e?.cents)&&e.cents>0
+ const match=(a,b)=>String(a.abbTipo||'none')===String(b.abbTipo||'none')&&(a.abbStart||'')===(b.abbStart||'')
+ const valuable=c=>priced(c.economia)||c.abbRinnovi?.some(h=>priced(h.economia)||h.economia?.void)||c.ecPacks?.length
+ function protect(oldText,newText){
+   const old=parse(oldText),next=parse(newText)
+   for(const a of old.filter(valuable)){
+     const b=next.find(x=>x.id===a.id)
+     const lost=!b||priced(a.economia)&&(!priced(b.economia)||!match(a,b))||
+       (a.abbRinnovi||[]).some(h=>(priced(h.economia)||h.economia?.void)&&!b.abbRinnovi?.some(k=>k.start===h.start&&k.tipo===h.tipo&&(h.economia.void?k.economia?.void:priced(k.economia))))||
+       (a.ecPacks?.length||0)>(b.ecPacks?.length||0)
+     if(lost)throw Error('Operazione bloccata per proteggere le condizioni economiche. Usa Recupera economia o verifica i contratti.')
+   }
+ }
+ function restore(list,source){
+   const changes=[],skipped=[],seen=new Set()
+   let count=0,past=0
+   for(const old of source){
+     if(!old||old.id==null||seen.has(old.id))throw Error('Archivio non valido')
+     seen.add(old.id)
+     const c=list.find(x=>x.id===old.id&&!x.sonoIo)
+     if(!c||!match(c,old)||c.exCliente&&!old.exCliente){skipped.push(c?.nome||'Contratto assente');continue}
+     const next=structuredClone(c)
+     let changed=false
+     if(priced(old.economia)&&!priced(c.economia)){
+       if(c.economia?.void||c.economia?.start&&c.economia.start!==old.economia.start||c.economia?.id&&c.economia.id!==old.economia.id){skipped.push(c.nome);continue}
+       next.economia={...old.economia}
+       for(const [k,v] of Object.entries(c.economia||{}))if(k!=='cents'&&v!=null&&v!=='')next.economia[k]=v
+       if(c.abbTrial==null&&old.abbTrial!=null)next.abbTrial=old.abbTrial
+       count++;changed=true
+     }
+     for(const h of old.abbRinnovi||[]){
+       if(!h.start||!h.tipo||!(h.economia?.void||priced(h.economia)))continue
+       const matches=(next.abbRinnovi||[]).filter(k=>k.start===h.start&&k.tipo===h.tipo)
+       if(matches.length!==1||matches[0].economia||matches[0].ecCorrection)continue
+       matches[0].economia=h.economia
+       if(h.trial!=null)matches[0].trial=h.trial
+       past++;changed=true
+     }
+     if(changed)changes.push(next)
+   }
+   return {count,past,skipped,changes}
+ }
+ async function file(input){
+   try{
+     if(!input.files[0])return
+     const raw=JSON.parse(await input.files[0].text())
+     if(raw.format!=='ASD-economics-recovery-v1'||!Array.isArray(raw.rows))throw Error('Scegli il file di recupero economico')
+     const before=localStorage.getItem('asd_clients')
+     const list=parse(before)
+     const {count,past,skipped,changes}=restore(list,raw.rows)
+     const report=count+' configurazioni da recuperare · '+past+' voci storiche. '+(skipped.length?'Da verificare: '+skipped.join(', '):'')
+     if(!changes.length)return alert(report+' Nessun dato modificato.')
+     if(!confirm(report+'\n\n'+changes.map(c=>c.nome+' '+c.cognome).join('\n')+'\n\nConfermi? I prezzi già presenti restano invariati.'))return
+     if(localStorage.getItem('asd_clients')!==before)throw Error('Dati cambiati, riprova')
+     const updated=list.map(c=>changes.find(v=>v.id===c.id)||c)
+     localStorage.setItem('asd.ecRescue.previous',before)
+     localStorage.setItem('asd_clients',JSON.stringify(updated))
+     clients=updated
+     alert('Recupero locale completato. Verifica le schede in Configurazione economica.')
+     location.reload()
+   }catch(e){alert('Recupero interrotto. '+e.message)}
+   finally{input.value=''}
+ }
+ return {protect,restore,file}
+})()
+</script>
+<input id="ecoRecover" type="file" accept=".json" hidden onchange="EcoRescue.file(this)">
 <dialog id="ecDialog"></dialog>
 <script>
 window.Eco=(()=>{

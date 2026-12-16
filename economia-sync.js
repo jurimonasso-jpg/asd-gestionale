@@ -62,6 +62,13 @@ export function startEconomicSync({db,doc,onSnapshot,runTransaction}) {
        for(const c of list){
          const id=String(c.id),l=here.get(id),r=remote.get(id),b=base.get(id)
          if(!l||c.sonoIo)continue
+         if(r&&!!l.value.economia?.cents!==!!r.value.economia?.cents&&
+           (l.value.economia?.cents||b?.value.economia?.cents)){
+           if(l.value.economia?.cents&&!r.value.economia?.cents&&same(r,b)&&!b.value.economia?.cents&&l.contract===r.contract){
+             remote.set(id,l);next.set(id,l);write=true;continue
+           }
+           conflicts.push({id,l,r,mismatch:true});continue
+         }
          if(same(l,r)){next.set(id,l);continue}
          if(r&&l.contract!==r.contract){conflicts.push({id,l,r,mismatch:true});continue}
          if(!r&&!has(c)&&!b)continue
