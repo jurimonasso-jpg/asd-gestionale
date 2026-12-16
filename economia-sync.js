@@ -11,7 +11,7 @@ export function startEconomicSync({db,doc,onSnapshot,runTransaction}) {
  const data=c=>({economia:c.economia,abbTrial:c.abbTrial,ecPacks:c.ecPacks,ecTimes:c.ecTimes,
    history:(c.abbRinnovi||[]).map(h=>({economia:h.economia,ecCorrection:h.ecCorrection,trial:h.trial}))})
  const has=c=>!!(c.economia||c.ecPacks?.length||Object.keys(c.ecTimes||{}).length||c.abbRinnovi?.some(h=>h.economia||h.ecCorrection))
- const signature=c=>json([c.abbTipo||'none',c.abbStart||'',(c.abbRinnovi||[]).map(h=>[h.tipo,h.start])])
+ const signature=c=>json([c.economia?.settlement?.original?.type||c.abbTipo||'none',c.economia?.settlement?.original?.start||c.abbStart||'',(c.abbRinnovi||[]).map(h=>[h.tipo,h.start])])
  const entries=list=>new Map(list.filter(c=>c.id!=null&&!c.sonoIo).map(c=>[String(c.id),{contract:signature(c),value:data(c)}]))
  const same=(a,b)=>json(a)===json(b)
  function merge(c,r){
@@ -20,6 +20,7 @@ export function startEconomicSync({db,doc,onSnapshot,runTransaction}) {
    for(const k of ['economia','abbTrial','ecPacks','ecTimes']){
      if(k in fields)next[k]=fields[k];else delete next[k]
    }
+   if(next.economia?.settlement){next.exCliente=true;next.abbTipo='none';next.abbTrial=false}
    if(c.abbRinnovi)next.abbRinnovi=c.abbRinnovi.map((h,i)=>{
      const copy={...h}
      for(const k of ['economia','ecCorrection','trial']){if(k in history[i])copy[k]=history[i][k];else delete copy[k]}

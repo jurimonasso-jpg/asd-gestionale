@@ -18273,7 +18273,7 @@ window.EcoRescue = (()=>{
    const old=parse(oldText),next=parse(newText)
    for(const a of old.filter(valuable)){
      const b=next.find(x=>x.id===a.id)
-     const lost=!b||priced(a.economia)&&(!priced(b.economia)||!match(a,b))||
+     const lost=!b||priced(a.economia)&&(!priced(b.economia)||(!match(a,b)&&!(b.economia?.settlement?.original?.type===a.abbTipo&&b.economia.start===a.abbStart))||a.economia?.settlement&&!b.economia?.settlement)||
        (a.abbRinnovi||[]).some(h=>(priced(h.economia)||h.economia?.void)&&!b.abbRinnovi?.some(k=>k.start===h.start&&k.tipo===h.tipo&&(h.economia.void?k.economia?.void:priced(k.economia))))||
        (a.ecPacks?.length||0)>(b.ecPacks?.length||0)
      if(lost)throw Error('Operazione bloccata per proteggere le condizioni economiche. Usa Recupera economia o verifica i contratti.')
@@ -18350,8 +18350,8 @@ plus=(d,n)=>d?new Date(Date.parse(d)+86400000*n).toISOString().slice(0,10):null;
 function current(c){return {trial:!!c.abbTrial,tipo:types(c),start:c.abbStart||null,proroghe:c.abbProroghe||[],economia:{id:'base',...c.economia},frequency:freq(c)}}
 function history(c){return [...(c.abbRinnovi||[]).map((h,i)=>({...h,...h.ecCorrection,economia:{id:'old'+(c.abbRinnovi.length-i),...h.economia}})),...(c.ecPacks||[])]}
 function contract(h){
- const e=h.economia,t=h.tipo,p=t==='pack',start=day(p?e.start:h.start),proroghe=p?[]:(h.proroghe||[]).map(x=>({date:day(x.data),days:parseInt(x.giorni)||0})),nominalEnd=p||t==='none'?null:plus(start,+t),end=p?day(h.end):plus(nominalEnd,proroghe.reduce((a,b)=>a+b.days,0));
- return {id:e.id,type:t,trial:t==="30"&&!!h.trial,start,nominalEnd,end,proroghe,frequency:p?null:e.frequency||h.frequency||null,cents:e.cents??null,nature:e.nature||null,minutes:e.minutes||null,count:p?e.count||null:null,payment:e.payment||null,void:!!e.void}
+ const e=h.economia,t=h.tipo,p=t==='pack',start=day(p?e.start:h.start),proroghe=p?[]:(h.proroghe||[]).map(x=>({date:day(x.data),days:parseInt(x.giorni)||0})),nominalEnd=p||t==='none'?null:plus(start,+t),end=p?day(e.settlement?.end||h.end):plus(nominalEnd,proroghe.reduce((a,b)=>a+b.days,0));
+ return {id:e.id,...(p&&e.settlement?{closed:true,paid:e.settlement.paid,due:e.settlement.due}:{}),type:t,trial:t==="30"&&!!h.trial,start,nominalEnd,end,proroghe,frequency:p?null:e.frequency||h.frequency||null,cents:e.cents??null,nature:e.nature||null,minutes:e.minutes||null,count:p?e.count||null:null,payment:e.payment||null,void:!!e.void}
 }
 function describe(h){
  const a=contract(h),p=a.type==='pack',v=a.cents,m=a.minutes,n=a.count,hours=n&&m?n*m/60:null,months={'365':12,'180':6}[a.type];
@@ -18500,6 +18500,10 @@ function commit(c,old){
  c.abbTrial=c.abbTipo==='30'&&$('ecTrial').checked;
  if(subscriptionRenewal&&c.abbTipo==='none'){alert('Scegli un abbonamento per il rinnovo.');return false}
  if(old&&!archive&&prev.tipo!=='none'&&prev.tipo!=='pack'&&(old.abbStart!==c.abbStart||old.abbTipo!==c.abbTipo)&&!confirm('Correggere il contratto corrente senza archiviarlo? Per un nuovo periodo annulla e scegli Rinnova contratto.'))return false;
+ if(old?.economia?.settlement&&!renew&&a.tipo==='pack'){
+ if(r.dirty())return alert('Per il pacchetto concluso usa Aggiorna saldo.'),false
+ a.economia=old.economia;c.exCliente=true
+ }
  if(renew&&(!a.economia.start||a.tipo!=='pack'||(prev.economia.start&&a.economia.start<=prev.economia.start))){alert('Inserisci la data del nuovo pacchetto successiva alla precedente.');return false}
  let endPack=prev.tipo==='pack'&&(renew||a.tipo!=='pack');
  if(archive&&a.tipo!=='none'&&c.abbProroghe?.length&&!confirm('Nel nuovo contratto sono presenti proroghe. Mantenerle? Annulla per rivederle prima di salvare.'))return false;
@@ -18510,7 +18514,43 @@ function commit(c,old){
  else if(r.dirty()||!old||archive||endPack||a.tipo!==prev.tipo||old.economia)c.economia={...a.economia,id:archive||endPack||(old&&prev.tipo==='none'&&a.tipo!=='none')?uid():prev.economia.id};
  return checkPeriod(c,old)&&(!(archive||endPack)||confirm('Archiviare le condizioni precedenti e salvare il nuovo periodo?'))
 }
-function info(c){return c.sonoIo?'':'<details class="eco"><summary>Condizioni economiche</summary>'+esc(describe(current(c)))+'<br><button onclick="Eco.review('+Number(c.id)+')">Storico e durata sedute</button></details>'}
+function settlement(id,preset){
+ const c=clients.find(x=>x.id==id&&!x.sonoIo)
+ if(!c)return alert('Cliente non trovato')
+ const e=c.economia||{},old=e.settlement, start=old?e.start:c.abbStart
+ if(!old&&(!start||types(c)==='none'||types(c)==='pack'))return alert('Serve un abbonamento in corso')
+ if(preset&&(preset.start!==start||!old&&preset.type!==c.abbTipo))return alert('Contratto diverso. Nessuna modifica.')
+ if(preset&&old)return alert('Chiusura già presente. Per modificare il saldo apri la scheda cliente.')
+ const v=preset||old||{},input=(key,label,value,type='number')=>'<label>'+label+'<input id="settle_'+key+'" type="'+type+'" '+(type==='number'?'min="0" step="0.01"':'')+' value="'+esc(value??'')+'"></label>'
+ const read=k=>$('settle_'+k).value
+ panel('Chiusura · '+c.nome+' '+c.cognome,
+ '<p>Abbonamento dal '+esc(start)+' · conversione in pacchetto concluso. Il cliente passa tra gli ex. Nessuna seduta o entrata verrà aggiunta.</p><div class="ecGrid">'+
+ input('end','Data di chiusura',v.end||today(),'date')+
+ input('count','Lezioni già svolte',preset?.count||e.count)+input('minutes','Minuti a lezione',preset?.minutes||e.minutes)+
+ input('gross','Totale lordo €',(preset?.cents??e.cents??0)/100)+input('paid','Già incassato €',(v.paid??0)/100)+
+ input('due','Saldo previsto entro',v.due||'','date')+'</div><p id="settle_result"></p><p>Il saldo è una previsione. Registra il pagamento effettivo in Finance e aggiorna qui il totale incassato.</p>',()=>{
+ const count=+read('count'),minutes=+read('minutes'),cents=Math.round(+read('gross')*100),paid=Math.round(+read('paid')*100),end=read('end'),due=read('due')
+ if(![count,minutes,cents,paid].every(Number.isSafeInteger)||!read('paid')||count<1||count>100000||minutes<1||minutes>1440||cents<=0||cents>1e11||paid<0||paid>cents||!end||end<start||end>today()||(paid<cents&&(!due||due<end)))return alert('Controlla date, importi e lezioni.')
+ if(clients.find(x=>x.id==id)!==c)return alert('Scheda aggiornata. Riaprila.')
+ const settlement={paid,due:paid<cents?due:null,end,original:old?.original||{type:c.abbTipo,start,economia:e,proroghe:c.abbProroghe||[],trial:!!c.abbTrial}}
+ const next={...c,exCliente:true,abbTipo:'none',abbTrial:false,economia:{id:e.id||'base',pack:true,cents,nature:'lordo',minutes,count,start,payment:'Personalizzato',note:e.note||'',settlement}}
+ if(!checkPeriod(next,c))return
+ persist([next])
+ if(!dlg.open)location.reload()
+ })
+ const show=()=>{$('settle_result').textContent='Saldo da ricevere · '+money(Math.round(+read('gross')*100)-Math.round(+read('paid')*100))}
+ for(const k of ['gross','paid'])$('settle_'+k).oninput=show
+ show()
+}
+async function loadSettlement(input){
+ try{
+ const data=JSON.parse(await input.files[0].text())
+ if(data.format!=='ASD-close-1'||typeof data.id!=='string')throw Error()
+ for(const c of clients)if(await hash(c.id)===data.id)return settlement(c.id,data)
+ alert('Cliente non trovato su questo dispositivo.')
+ }catch{alert('File di chiusura non valido.')}finally{input.value=''}
+}
+function info(c){return c.sonoIo?'':'<details class="eco"><summary>Condizioni economiche</summary>'+esc(describe(current(c)))+(c.economia?.settlement?' · Saldo '+money(c.economia.cents-c.economia.settlement.paid):'')+((c.economia?.settlement||!['pack','none'].includes(types(c)))?'<br><button onclick="Eco.settlement('+Number(c.id)+')">'+(c.economia?.settlement?'Aggiorna saldo':'Chiudi come pacchetto')+'</button>':'')+'<br><button onclick="Eco.review('+Number(c.id)+')">Storico e durata sedute</button></details>'}
 function panel(title,body,saveFn){
  dlg.innerHTML='<div class="ecTop"><strong>'+esc(title)+'</strong> '+btn('close','Chiudi')+'<button class="ecSave">Salva modifiche</button></div>'+body;
  dlg.querySelector('[data-action=close]').onclick=()=>dlg.close();dlg.querySelector('.ecSave').onclick=saveFn;
@@ -18539,10 +18579,11 @@ async function merge(input){
 }
 function bulk(){
  let rows=[];
- panel('Configurazione economica','<details><summary>Correggi storico da file privato</summary><p>Prima esporta un backup. Conferma ogni scheda da aggiornare. Le modifiche non salvate nel pannello saranno scartate.</p><input type="file" accept=".json" onchange="Eco.corrections(this)"></details><details><summary>Importa solo pacchetti mancanti da backup privato</summary><input type="file" accept=".json" onchange="Eco.merge(this)"></details><div class="ecGrid">'+field('q','Cerca cliente','',null,'search')+field('status','Clienti','Attivi',['Attivi','Ex','Tutti'])+field('kind','Contratto','Tutti',['Tutti','Abbonamenti','Pacchetti','Senza contratto'])+field('complete','Configurazione','Tutte',['Tutte','Incomplete'])+'</div><div id="ecRows"></div>',()=>{
+ panel('Configurazione economica','<details><summary>Importa chiusura abbonamento</summary><input type="file" accept=".json" onchange="Eco.loadSettlement(this)"></details><details><summary>Correggi storico da file privato</summary><p>Prima esporta un backup. Conferma ogni scheda da aggiornare. Le modifiche non salvate nel pannello saranno scartate.</p><input type="file" accept=".json" onchange="Eco.corrections(this)"></details><details><summary>Importa solo pacchetti mancanti da backup privato</summary><input type="file" accept=".json" onchange="Eco.merge(this)"></details><div class="ecGrid">'+field('q','Cerca cliente','',null,'search')+field('status','Clienti','Attivi',['Attivi','Ex','Tutti'])+field('kind','Contratto','Tutti',['Tutti','Abbonamenti','Pacchetti','Senza contratto'])+field('complete','Configurazione','Tutte',['Tutte','Incomplete'])+'</div><div id="ecRows"></div>',()=>{
  let out=[];
  for(let [r,c] of rows){
  if(!r.dirty())continue;
+ if(c.economia?.settlement)return alert('Per i pacchetti conclusi usa Aggiorna saldo nella scheda cliente.')
  if(!r.valid()){alert('Verifica i campi di '+c.nome);return}
  let a=r.read();if(a.tipo==='none'&&types(c)==='pack'){alert('Per chiudere un pacchetto usa Modifica cliente.');return}
  if(a.tipo!=='none'){const next={...c,economia:{...a.economia,id:types(c)==='none'?uid():a.economia.id}};if(!checkPeriod(next,c))return;out.push(next)}
@@ -18687,7 +18728,7 @@ async function snapshot(){
 async function download(){try{
  let d=await snapshot(),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(d)],{type:'application/json'}));a.download='ASD_Finance_'+today()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
  }catch(e){alert('Esportazione interrotta. '+e.message)}}
-return {corrections,isRenewal:()=>subscriptionRenewal,merge,init,commit,refresh,info,bulk,review,download,snapshot,sources}
+return {settlement,loadSettlement,corrections,isRenewal:()=>subscriptionRenewal,merge,init,commit,refresh,info,bulk,review,download,snapshot,sources}
 })();
 </script>
 
