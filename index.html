@@ -3012,7 +3012,7 @@ body { font-size: 15px; font-family: 'Outfit', sans-serif; }
 </style>
 <script type="module">
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js';
-import { getFirestore, doc, writeBatch, runTransaction, getDoc, collection, getDocs, query, where, orderBy } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
+import { getFirestore, doc, writeBatch, runTransaction, onSnapshot, getDoc, collection, getDocs, query, where, orderBy } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 
 const firebaseConfig = {
   apiKey: "AIzaSyD1fVEprn5HmDyIqWcfwQ7HIFUI5yrlr3Y",
@@ -3031,6 +3031,7 @@ window._fsWhere = where;
 window._fsOrderBy = orderBy;
 window._fsCollection = collection;
 window._fsDocs = getDocs;
+import('./economia-sync.js').then(m=>m.startEconomicSync({db,doc,onSnapshot,runTransaction})).catch(e=>console.warn('Sync economia',e));
 
 const SYNC_KEYS_FIXED = [
   'asd_stats_confirmed_archive_v1','asd_clients','asd_workouts','asd_custom_exercises',
@@ -4781,6 +4782,7 @@ function save() {
   localStorage.setItem('asd_notes', JSON.stringify(quickNotes));
   localStorage.setItem('asd_tests', JSON.stringify(testResults));
   _showSaveToast(false);
+  window.syncEconomics?.();
 }
 
 let _toastTimer = null;
@@ -18052,7 +18054,7 @@ renderWorkouts();
   <div class="sp-status" id="sp-status">💾 Dati salvati localmente</div>
   <button class="sp-btn primary" onclick="fbSaveToCloud(); closeSyncPopup()">☁️ Salva cloud</button>
   <button class="sp-btn" onclick="fbLoadFromCloud(); closeSyncPopup()">📥 Carica cloud</button>
-  <button class="sp-btn" onclick="closeSyncPopup();Eco.bulk()">⚙ Configurazione economica</button><button class="sp-btn" onclick="Eco.download()">ESPORTA DATI PER JURI FINANCE</button><button class="sp-btn" onclick="exportData(); closeSyncPopup()">⬇ Esporta JSON</button>
+  <button class="sp-btn" onclick="closeSyncPopup();Eco.bulk()">⚙ Configurazione economica</button><button class="sp-btn" onclick="window.openEcoLink ? openEcoLink() : alert('Sincronizzazione non disponibile. Controlla la rete e ricarica la pagina.')">⇄ Sincronizzazione economica<small id="ecoState">Connessione in corso…</small></button><button class="sp-btn" onclick="Eco.download()">ESPORTA DATI PER JURI FINANCE</button><button class="sp-btn" onclick="exportData(); closeSyncPopup()">⬇ Esporta JSON</button>
   <button class="sp-btn" onclick="document.getElementById('import-input-mobile').click()">⬆ Importa JSON</button>
   <input type="file" id="import-input-mobile" accept=".json" style="display:none;" onchange="importData(this); closeSyncPopup()">
 </div>
@@ -18069,7 +18071,7 @@ renderWorkouts();
   <span class="ds-status" id="ds-status">💾 Dati salvati localmente</span>
   <button class="ds-btn primary" id="fb-save-btn" onclick="fbSaveToCloud()">☁️ Salva cloud</button>
   <button class="ds-btn" id="fb-load-btn" onclick="fbLoadFromCloud()">📥 Carica cloud</button>
-  <button class="ds-btn" onclick="closeSyncPopup();Eco.bulk()">⚙ Configurazione economica</button><button class="ds-btn" onclick="Eco.download()">ESPORTA DATI PER JURI FINANCE</button><button class="ds-btn" onclick="exportData()">⬇ Esporta</button>
+  <button class="ds-btn" onclick="closeSyncPopup();Eco.bulk()">⚙ Configurazione economica</button><button class="ds-btn" onclick="window.openEcoLink ? openEcoLink() : alert('Sincronizzazione non disponibile. Controlla la rete e ricarica la pagina.')">⇄ Sincronizzazione economica</button><button class="ds-btn" onclick="Eco.download()">ESPORTA DATI PER JURI FINANCE</button><button class="ds-btn" onclick="exportData()">⬇ Esporta</button>
   <button class="ds-btn" onclick="document.getElementById('import-input').click()">⬆ Importa</button>
   <input type="file" id="import-input" accept=".json" style="display:none;" onchange="importData(this)">
 </div>
@@ -18253,6 +18255,8 @@ if ('serviceWorker' in navigator) {
 .ecResult{padding:9px 0;font-weight:600;overflow-wrap:anywhere}
 @media(max-width:1150px){#drive-sync-bar{flex-wrap:wrap}}
 </style>
+<style>#ecoLink{width:min(92vw,460px);max-height:85dvh;margin:auto;border:0;border-radius:20px;padding:20px;overflow:auto;color:#20232b}#ecoLink::backdrop{background:#0007}#ecoLink p{margin:14px 0;line-height:1.45}#ecoLink input,#ecoLink button{width:100%;margin:5px 0;padding:12px;border:1px solid #ddd;border-radius:12px;font-size:16px}#ecoLink input{font-family:monospace}#ecoLink button{background:#f4f6fa;color:#192838;cursor:pointer}#ecoLink button:first-child{background:#cb2929;color:white}#sync-popup.open{max-height:75dvh;overflow:auto}#ecoState{display:block;font-size:12px;white-space:normal}</style>
+<dialog id="ecoLink"><h3>Sincronizzazione economica</h3><p id="ecoState2"></p><p id="ecoHint"></p><input id="ecoCode" aria-label="Codice privato" placeholder="Codice privato" autocomplete="off" autocapitalize="off" spellcheck="false"><div id="ecoActions"></div><form method="dialog"><button>Chiudi</button></form></dialog>
 <dialog id="ecDialog"></dialog>
 <script>
 window.Eco=(()=>{
@@ -18441,7 +18445,7 @@ function persist(changes){
  if(!confirm('Confermi le modifiche a '+changes.length+' schede, comprese eventuali correzioni storiche?'))return;
  const next=clients.map(c=>changes.find(x=>x.id===c.id)||c);
  try{localStorage.setItem('asd_clients',JSON.stringify(next))}catch{alert('Spazio insufficiente. Salvataggio annullato.');return}
- clients=next;dlg.close();_showSaveToast(false);
+ clients=next;dlg.close();_showSaveToast(false);window.syncEconomics?.();
  if(changes.length===1&&dlg.querySelector('#ecTimes'))openClientDetail(changes[0].id)
 }
 async function merge(input){
