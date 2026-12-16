@@ -96,7 +96,7 @@ export function startEconomicSync({db,doc,onSnapshot,runTransaction}) {
      problems=result.conflicts
      const count=problems.length+result.missing
      status(count?'⚠ '+count+' schede da verificare · apri sincronizzazione':'✓ Economia sincronizzata · '+new Date().toLocaleTimeString('it-IT'))
-     if($('ecoLink').open)draw()
+     if($('ecoLink').open&&!$('ecoVideo'))draw()
    }catch(e){failure(e)}
    finally{busy=false;if(pending){pending=false;setTimeout(refresh,100)}}
  }
@@ -139,6 +139,8 @@ export function startEconomicSync({db,doc,onSnapshot,runTransaction}) {
  }
  async function scan(){
    stopCamera()
+   showQR=false
+   $('ecoActions').querySelector('canvas')?.remove()
    const id=scanId
    try{
      if(!window.BarcodeDetector||!navigator.mediaDevices?.getUserMedia)throw Error()
@@ -158,6 +160,14 @@ export function startEconomicSync({db,doc,onSnapshot,runTransaction}) {
        const hit=hits.find(x=>/^asd-eco-v1:[a-zA-Z0-9_-]{24}$/.test(x.rawValue))
        if(hit){
          stopCamera()
+         const paired=state()
+         if(paired){
+           if(paired.code===hit.rawValue.slice(11)){
+             alert('Abbinamento corretto. Questo dispositivo è già collegato allo stesso archivio economico.')
+             await refresh()
+           }else alert('Il QR appartiene a un altro archivio. Nessuna modifica. Controlla il PC prima di cambiare collegamento.')
+           return
+         }
          if(confirm('Collegare la configurazione economica al dispositivo inquadrato?')){
            $('ecoCode').value=hit.rawValue.slice(11)
            await connect(false)
@@ -204,6 +214,7 @@ export function startEconomicSync({db,doc,onSnapshot,runTransaction}) {
      button('Crea QR su questo dispositivo',()=>{stopCamera();showQR=true;connect(true)})
      button('Collega con codice',()=>{stopCamera();if($('ecoCode').hidden){$('ecoCode').hidden=false;$('ecoCode').focus()}else connect(false)});return
    }
+   button('Inquadra QR',scan)
    if(showQR)displayQR(s.code,area)
    button(showQR?'Nascondi QR':'Mostra QR',()=>{showQR=!showQR;draw()})
    button('Copia codice',async()=>{try{await navigator.clipboard.writeText(s.code);status('Codice copiato')}catch{$('ecoCode').hidden=false;$('ecoCode').select()}})
@@ -229,7 +240,7 @@ export function startEconomicSync({db,doc,onSnapshot,runTransaction}) {
      }
    }
  }
- window.openEcoLink=()=>{closeSyncPopup();draw();$('ecoLink').showModal()}
+ window.openEcoLink=()=>{closeSyncPopup();draw();$('ecoLink').showModal();$('ecoLink').scrollTop=0}
  window.syncEconomics=refresh
  $('ecDialog').addEventListener('close',refresh)
  new MutationObserver(()=>{if(!editing())refresh()}).observe($('modal-new-client'),{attributes:true,attributeFilter:['class']})

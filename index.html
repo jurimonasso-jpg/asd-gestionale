@@ -3031,7 +3031,7 @@ window._fsWhere = where;
 window._fsOrderBy = orderBy;
 window._fsCollection = collection;
 window._fsDocs = getDocs;
-import('./economia-sync.js').then(m=>m.startEconomicSync({db,doc,onSnapshot,runTransaction})).catch(e=>console.warn('Sync economia',e));
+import('./economia-sync.js?v=qr2').then(m=>m.startEconomicSync({db,doc,onSnapshot,runTransaction})).catch(e=>console.warn('Sync economia',e));
 
 const SYNC_KEYS_FIXED = [
   'asd_stats_confirmed_archive_v1','asd_clients','asd_workouts','asd_custom_exercises',
@@ -18230,6 +18230,7 @@ document.addEventListener('click', function(e) {
 <script>
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.getRegistrations().then(function(registrations) {
+    registrations = registrations.filter(reg => reg.scope === new URL('./', location.href).href);
     var hadActive = registrations.length > 0;
     var unregPromises = registrations.map(function(reg) { return reg.unregister(); });
     if (hadActive) {
@@ -18261,7 +18262,7 @@ if ('serviceWorker' in navigator) {
 @media(max-width:1150px){#drive-sync-bar{flex-wrap:wrap}}
 </style>
 <style>#ecoLink{width:min(92vw,460px);max-height:85dvh;margin:auto;border:0;border-radius:20px;padding:20px;overflow:auto;color:#20232b}#ecoLink::backdrop{background:#0007}#ecoLink p{margin:14px 0;line-height:1.45}#ecoLink input,#ecoLink button{width:100%;margin:5px 0;padding:12px;border:1px solid #ddd;border-radius:12px;font-size:16px}#ecoLink input{font-family:monospace}#ecoLink button{background:#f4f6fa;color:#192838;cursor:pointer}#ecoLink button:first-child{background:#cb2929;color:white}#sync-popup.open{max-height:75dvh;overflow:auto}#ecoState{display:block;font-size:12px;white-space:normal}</style>
-<dialog id="ecoLink"><h3>Sincronizzazione economica</h3><p id="ecoState2"></p><p id="ecoHint"></p><input id="ecoCode" aria-label="Codice privato" placeholder="Codice privato" autocomplete="off" autocapitalize="off" spellcheck="false"><div id="ecoActions"></div><form method="dialog"><button>Chiudi</button></form></dialog>
+<dialog id="ecoLink"><h3>Sincronizzazione economica · QR 2</h3><p id="ecoState2"></p><p id="ecoHint"></p><input id="ecoCode" aria-label="Codice privato" placeholder="Codice privato" autocomplete="off" autocapitalize="off" spellcheck="false"><div id="ecoActions"></div><form method="dialog"><button>Chiudi</button></form></dialog>
 <script>
 // Recovery uses only contract identities and missing economic fields.
 window.EcoRescue = (()=>{
